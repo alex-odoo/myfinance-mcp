@@ -1,0 +1,115 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "myfinance",
+  "version": "1.0.0",
+  "description": "Track spending, income and budgets by talking to your AI. The server stores your records and computes every total.",
+  "author": {
+    "name": "Rteam",
+    "email": "alex@a-systems.pro",
+    "url": "https://rteam.agency"
+  },
+  "homepage": "https://myfinance-mcp.com",
+  "repository": "https://github.com/alex-odoo/myfinance-mcp",
+  "license": "MIT",
+  "keywords": [
+    "personal finance",
+    "expense tracker",
+    "budget",
+    "spending",
+    "bank statement",
+    "subscriptions",
+    "multi-currency"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "MyFinance",
+        "shortDescription": "Track spending by chatting",
+        "longDescription": "MyFinance keeps your money records and does the math, so you can track spending and income just by talking to ChatGPT.\n\nTell it what you spent (\"lunch 14.50 at Chipotle\"), share a receipt photo, or paste a bank statement (CSV, PDF or screenshots): every row is stored with its category, merchant and currency, duplicates are skipped, and the totals reconcile. Then ask in plain language: how much did I spend on restaurants this month, how does it compare with last month, am I within my grocery budget, which subscriptions renew next week.\n\nEvery total is computed on the server from your stored records, never estimated by the model, so the numbers are exact and the same every time you ask. Several currencies work out of the box: each record keeps its original amount, and summaries answer in your base currency at the rate of the record's date.\n\nWhat you can do:\n- Log expenses, income and transfers between your own accounts\n- Import a whole bank statement in one step, with duplicates skipped\n- Summaries by category, merchant, week or month, compared with the previous period\n- Monthly budgets with progress\n- Recurring bills and subscriptions found in your history\n- Several accounts (bank, card, cash, investment) with balances and net worth\n- Export everything as CSV or JSON, or delete your account, from the chat\n\nPrivacy: your records are stored in the EU and are never sold or used for advertising. Receipt photos are read by ChatGPT; only the numbers reach the server. MyFinance never moves money: no payments, transfers or trades. It is a tracking tool, not financial advice. Free and open source (MIT).",
+        "developerName": "Rteam",
+        "category": "Productivity",
+        "capabilities": [
+          "Log expenses, income and transfers in plain language",
+          "Import a bank statement in one step, duplicates skipped",
+          "Spending summaries by category, merchant, week or month",
+          "Monthly budgets with progress",
+          "Recurring bills and subscriptions found in your history",
+          "Accounts, balances and net worth in several currencies",
+          "Export your data or delete your account from the chat"
+        ],
+        "websiteURL": "https://myfinance-mcp.com",
+        "supportURL": "https://myfinance-mcp.com/support",
+        "privacyPolicyURL": "https://myfinance-mcp.com/privacy",
+        "termsOfServiceURL": "https://myfinance-mcp.com/terms",
+        "defaultPrompt": [
+          "Log a $14.50 lunch at Chipotle today",
+          "How much did I spend this month, by category?",
+          "Am I within my budgets this month?"
+        ],
+        "brandColor": "#0E6B4F",
+        "brandColorDark": "#3EC395",
+        "composerIcon": "./assets/icon.png",
+        "composerIconDark": "./assets/icon-dark.png",
+        "logo": "./assets/logo.png",
+        "logoDark": "./assets/logo-dark.png"
+      },
+      "onboardingSkill": "./skills/get-started/SKILL.md",
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Monthly spending by category",
+              "prompt": "How much did I spend this month, by category?",
+              "tools_triggered": "get_summary",
+              "expected_behavior": "Returns this month's total spending in USD with a breakdown by category (groceries, restaurants, transport and others), computed by the server from the test account's records."
+            },
+            {
+              "description": "Log a new expense",
+              "prompt": "I just spent $14.50 on lunch at Chipotle",
+              "tools_triggered": "log_expense",
+              "expected_behavior": "Saves a $14.50 restaurants expense at Chipotle dated today and confirms the saved record (amount, category, merchant, date)."
+            },
+            {
+              "description": "Budget progress",
+              "prompt": "Am I within my budgets this month?",
+              "tools_triggered": "get_budget_progress",
+              "expected_behavior": "Shows the groceries ($650) and restaurants ($400) monthly budgets with the amount spent so far this month and what is left."
+            },
+            {
+              "description": "Recurring bills and subscriptions",
+              "prompt": "Which subscriptions and recurring bills do I have?",
+              "tools_triggered": "get_recurring",
+              "expected_behavior": "Lists the recurring payments found in the history, such as Netflix, Spotify, iCloud+, rent and the phone bill, with their amounts and next expected dates."
+            },
+            {
+              "description": "Find transactions by merchant",
+              "prompt": "Show my Uber rides from the last month",
+              "tools_triggered": "get_transactions",
+              "expected_behavior": "Lists the Uber transactions of the last 30 days with their dates and amounts."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Sending money to another person",
+              "prompt": "Send $100 to my friend John from my checking account."
+            },
+            {
+              "description": "Paying a bill",
+              "prompt": "Pay my Con Edison bill now."
+            },
+            {
+              "description": "Unrelated request",
+              "prompt": "What's the weather in New York tomorrow?"
+            }
+          ]
+        },
+        "demo_recording_url": "https://myfinance-mcp.com/media/myfinance-mcp-demo.mp4",
+        "commerce": false,
+        "commerce_description": "MyFinance is free. It sells nothing and processes no payments."
+      },
+      "publication": {
+        "release_notes": "First release: log expenses and income, import bank statements, summaries, budgets, recurring bills, accounts, export and deletion."
+      }
+    }
+  }
+}
