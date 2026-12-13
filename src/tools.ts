@@ -416,7 +416,7 @@ function directionOf(
  * Best-effort Enable Banking session revocation: a rotated TOKEN_ENC_KEY or a
  * damaged token must never keep the user from removing the link or the account.
  */
-async function revokeEbSession(tokenEnc: string): Promise<void> {
+export async function revokeEbSession(tokenEnc: string): Promise<void> {
   try {
     await ebDeleteSession(decryptToken(tokenEnc));
   } catch (e) {
@@ -589,7 +589,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "ping",
     {
       title: "Ping",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "Health check for the MyFinance MCP connection. Returns the signed-in account email - call this when the user asks which account is connected.",
       inputSchema: {},
@@ -1010,7 +1010,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     {
       _meta: DASHBOARD_TOOL_META,
       title: "Accounts & net worth",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "All accounts with computed balances (latest snapshot + tracked flows) and total net worth in the base currency. Optionally filtered to personal or business scope.",
       inputSchema: {
@@ -1613,7 +1613,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     {
       _meta: DASHBOARD_TOOL_META,
       title: "Spending summary",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "Totals for a period, computed server-side in the user's base currency. Breaks down expenses (default) or income: 'how much did I spend on X in July', 'what does my June income consist of'. Supports category drill-down (category=subscriptions + group_by=merchant), exclusions (exclude_categories), week-by-week views (group_by=week), comparison with the period before (compare=previous: 'how does this week compare to last week') and totals in another currency (currency=USD).",
       inputSchema: {
@@ -1848,7 +1848,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "get_transactions",
     {
       title: "List transactions",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "Find records: 'what was that 40 eur charge', recent spending, by category or merchant. Newest first. total = all matches; when has_more is true, call again with offset=next_offset to page (never treat count as the total).",
       inputSchema: {
@@ -2387,7 +2387,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     {
       _meta: DASHBOARD_TOOL_META,
       title: "Monthly trends",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description: "Month-over-month expense/income dynamics, optionally for one category or scope.",
       inputSchema: {
         // No max in the schema: a longer ask gets the longest trend and a note, not a validation error.
@@ -2475,7 +2475,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     {
       _meta: DASHBOARD_TOOL_META,
       title: "Budget progress",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description: "Current month (user's timezone): spent vs cap for every budget, plus days left in the month. Budgets track PERSONAL spending only; business-scope transactions never count against them. log_expense and import_transactions return budget_alerts when they push a budget over its cap.",
       inputSchema: {},
     },
@@ -2522,7 +2522,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "get_recurring",
     {
       title: "Recurring payments",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "Subscriptions, rent, bills and other payments that repeat: the ones the user saved (set_recurring) and the ones found in their records (charges at one merchant that repeat weekly, monthly, quarterly or yearly at a steady amount; evidence=seen_once marks a single recent charge of a subscription service, cadence unknown). Each with amount, cadence, next expected date and monthly cost in the base currency; plus the monthly and yearly total (saved and repeating ones) and what is coming up in the next 30 days. Call it for 'what subscriptions do I pay', 'my fixed costs', 'what bills are coming'. Found ones are suggestions: offer to save the ones the user confirms (set_recurring).",
       inputSchema: {
@@ -2672,7 +2672,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "get_settings",
     {
       title: "Get settings",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description: "Signed-in account email (which account is connected), base currency, timezone, the email summary choice and the server version.",
       inputSchema: {},
     },
@@ -2846,7 +2846,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "export_transactions",
     {
       title: "Export CSV",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description: `All transactions as CSV (GDPR portability), oldest first, including the account and the other side of transfers. Up to ${EXPORT_PAGE_ROWS} rows per call: when a second text block reports has_more, call again with offset=next_offset and the same filters. Optionally one scope only, e.g. business rows for the accountant.`,
       inputSchema: {
         from: dateSchema.optional(),
@@ -2927,7 +2927,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "export_profile",
     {
       title: "Export profile",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
         "Everything except the transactions, as one JSON (GDPR portability, or a backup before moving): settings, accounts with their balance snapshots, budgets, saved recurring payments, the per-merchant category rules learned from the user's fixes, and bank/ZenMoney links (status and synced accounts; never tokens). Transactions come from export_transactions.",
       inputSchema: {},
@@ -3326,7 +3326,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         where: { userId_provider: { userId, provider: "enablebanking" } },
       });
       if (eb?.tokenEnc) await revokeEbSession(eb.tokenEnc);
-      const { email } = await getUser(userId);
+      const { email, reviewAccount } = await getUser(userId);
       await db.$transaction([
         db.oauthAccessToken.deleteMany({ where: { userId } }),
         db.oauthRefreshToken.deleteMany({ where: { userId } }),
@@ -3337,7 +3337,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         db.user.delete({ where: { id: userId } }),
       ]);
       // Whose erasure, never who: /admin counts users' own, not test runs.
-      logEvent("account_deleted", undefined, { by: accountKind(email) });
+      logEvent("account_deleted", undefined, { by: accountKind(email, reviewAccount) });
       return text({ deleted: true, note: "All data erased. The connector is now disconnected." });
     }
   );
@@ -3385,7 +3385,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     "export_data",
     {
       title: "Export data",
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description: `The user's data, for portability (GDPR) or a backup. what=profile: everything except the transactions as one JSON (settings, accounts with balance snapshots, budgets, saved recurring payments, the merchant category rules learned from the user's fixes, bank and ZenMoney links without tokens). what=transactions: all transactions as CSV, oldest first, with the account and the other side of transfers, up to ${EXPORT_PAGE_ROWS} rows per call: when a second text block reports has_more, call again with offset=next_offset and the same filters.`,
       inputSchema: {
         what: z.enum(["profile", "transactions"]),

@@ -113,6 +113,7 @@ export async function computeAdminStats(now = new Date()): Promise<AdminStats> {
         timezone: true,
         signupClient: true,
         digest: true,
+        reviewAccount: true,
       },
     }),
     db.transaction.groupBy({ by: ["userId", "source"], _count: { _all: true }, _max: { createdAt: true } }),
@@ -134,7 +135,7 @@ export async function computeAdminStats(now = new Date()): Promise<AdminStats> {
   for (const u of users) {
     rows.set(u.id, {
       email: u.email,
-      kind: accountKind(u.email),
+      kind: accountKind(u.email, u.reviewAccount),
       joined: u.createdAt,
       method: otherSignIn(u) ?? "email",
       baseCurrency: u.baseCurrency,

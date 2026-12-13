@@ -11,6 +11,7 @@ import { FinanceOAuthProvider, ISSUER, OFFLINE_ACCESS, SUPPORTED_SCOPES, authori
 import { cimdHost, isCimdClientId } from "./oauth/cimd";
 import { escapeHtml, loginPage, maskEmail } from "./oauth/login";
 import { bootstrapUser, markSettledCurrencies } from "./users";
+import { ensureReviewAccount } from "./review";
 import { buildMcpServer, SERVER_NAME, SERVER_VERSION } from "./mcp";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from "./categories";
 import { instrumentTransport, pruneOldEvents } from "./telemetry";
@@ -325,6 +326,15 @@ app.get("/.well-known/oauth-protected-resource", (_req, res) => {
   });
 });
 
+// ChatGPT directory domain check: exactly the dashboard's token, plain text.
+app.get("/.well-known/openai-apps-challenge", (_req, res) => {
+  if (!config.openaiAppsChallenge) {
+    res.status(404).type("text/plain").send("Not found");
+    return;
+  }
+  res.type("text/plain").set("Cache-Control", "no-store").send(config.openaiAppsChallenge);
+});
+
 const bearerAuth = requireBearerAuth({
   verifier: provider,
   resourceMetadataUrl: `${config.baseUrl}/.well-known/oauth-protected-resource/mcp`,
@@ -378,16 +388,19 @@ let statsCache: { body: StatsBody; at: number } | null = null;
 let statsRecompute: Promise<StatsBody> | null = null;
 
 async function computeStats(): Promise<StatsBody> {
+  // The directory reviewers' sample is no one's usage.
+  const notReview = { user: { reviewAccount: false } };
+  const reviewIds = (await db.user.findMany({ where: { reviewAccount: true }, select: { id: true } })).map((u) => u.id);
   const [transactions, currencies, tzGroups, importEvents, receipts] = await Promise.all([
-    db.transaction.count(),
-    db.transaction.groupBy({ by: ["currency"] }),
-    db.user.groupBy({ by: ["timezone"], _count: { _all: true } }),
+    db.transaction.count({ where: notReview }),
+    db.transaction.groupBy({ by: ["currency"], where: notReview }),
+    db.user.groupBy({ by: ["timezone"], where: { reviewAccount: false }, _count: { _all: true } }),
     db.event.findMany({
-      where: { type: "bank_imported" },
+      where: { type: "bank_imported", ...(reviewIds.length ? { userId: { notIn: reviewIds } } : {}) },
       orderBy: { createdAt: "asc" },
       select: { userId: true, meta: true, createdAt: true },
     }),
-    db.transaction.count({ where: { source: "receipt" } }),
+    db.transaction.count({ where: { source: "receipt", ...notReview } }),
   ]);
   // "Files processed" = statement files + receipt photos. LLM clients chunk
   // one statement into several import calls, so raw call counts overstate
@@ -726,6 +739,13 @@ app.get("/", (_req, res) => {
 const httpServer = app.listen(config.port, () => {
   console.log(`[myfinancemcp] ${SERVER_VERSION} listening on :${config.port}, issuer ${config.baseUrl}`);
 });
+
+// Directory reviewers' account: written after the server is up (a slow seed
+// must not hold /health), then checked hourly. Optional: a failure is logged.
+const reviewCheck = () =>
+  void ensureReviewAccount().catch((err) => console.error("[review] check failed:", err instanceof Error ? err.message : err));
+reviewCheck();
+setInterval(reviewCheck, 60 * 60 * 1000);
 
 // Every deploy's docker compose up -d sends SIGTERM and kills 10 s later.
 // Stop accepting, let in-flight requests (imports, token rotations) finish

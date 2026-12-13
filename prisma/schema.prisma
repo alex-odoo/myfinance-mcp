@@ -44,6 +44,15 @@ model User {
   digestOfferedAt DateTime?
   // The AI client this account signed up from, e.g. "Claude @ claude.ai".
   signupClient  String?
+  // The account directory reviewers sign in to (REVIEW_EMAIL): sample data
+  // only, written by src/review.ts and rewritten weekly. Never a real user.
+  reviewAccount  Boolean   @default(false)
+  // When the sample was last written in full; null = never, or a seed that
+  // did not finish (the next check writes it again).
+  reviewSeededAt DateTime?
+  // Set while one process writes the sample, so the server's hourly check,
+  // a sign-in and `src/review.ts --reset` never write it twice at once.
+  reviewClaimedAt DateTime?
 
   accounts           Account[]
   transactions       Transaction[]

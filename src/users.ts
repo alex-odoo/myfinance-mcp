@@ -24,14 +24,16 @@ export function isOperatorEmail(email: string): boolean {
  * or a real user. account_deleted carries it, so /admin counts users' own
  * erasures and not the test runs (125 of the first 126 were ours).
  */
-export function accountKind(email: string): "operator" | "test" | "user" {
+export function accountKind(email: string, reviewAccount = false): "operator" | "test" | "user" {
   if (isOperatorEmail(email)) return "operator";
+  if (reviewAccount) return "test"; // the directory reviewers' sample account (src/review.ts)
   return /[@.](local|localhost|test|invalid|example)$|[@.]example\.(com|net|org)$/i.test(email) ? "test" : "user";
 }
 
 /**
  * The env-configured operator account (email + password), upserted at boot.
- * Everyone else signs up with Google or a one-time code sent by email.
+ * The directory reviewers' account (src/review.ts) is the only other one with
+ * a password; everyone else signs up with Google or a one-time code by email.
  */
 export async function bootstrapUser(): Promise<void> {
   await db.user.upsert({
@@ -166,7 +168,18 @@ export async function emailSignInBlocked(email: string): Promise<OtherSignIn | n
 }
 
 export async function verifyLogin(email: string, password: string): Promise<SessionUser | null> {
-  const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+  const address = email.trim().toLowerCase();
+  let user = await db.user.findUnique({ where: { email: address } });
+  // A reviewer who erased the review account (delete_all_data) gets it back
+  // at the next sign-in, sample included, instead of "wrong password".
+  // The password is checked first: the address is shared with reviewers, so
+  // a wrong password must not start a seed.
+  if (!user && config.reviewEmail && address === config.reviewEmail) {
+    if (!(await Bun.password.verify(password, config.reviewPasswordHash).catch(() => false))) return null;
+    const { ensureReviewAccount } = await import("./review"); // review imports the tools, which import this file
+    await ensureReviewAccount().catch((err) => console.error("[review] sign-in check failed:", err instanceof Error ? err.message : err));
+    user = await db.user.findUnique({ where: { email: address } });
+  }
   if (!user?.passwordHash) return null;
   const ok = await Bun.password.verify(password, user.passwordHash).catch(() => false);
   return ok ? { id: user.id, email: user.email } : null;

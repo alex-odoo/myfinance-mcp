@@ -19,6 +19,15 @@ export const config = {
     .filter(Boolean),
   userEmail: (process.env.MYFINANCE_MCP_EMAIL ?? "").toLowerCase(),
   passwordHash: process.env.MYFINANCE_MCP_PASSWORD_HASH ?? "",
+  // Directory reviewers (Claude, ChatGPT) sign in with a password, never a
+  // code: one dedicated account with sample data, upserted at boot. Both
+  // values or neither. A plus-alias of the operator's address keeps it out
+  // of the usage totals.
+  reviewEmail: (process.env.REVIEW_EMAIL ?? "").trim().toLowerCase(),
+  reviewPasswordHash: process.env.REVIEW_PASSWORD_HASH ?? "",
+  // The ChatGPT directory's domain check: the token its dashboard shows,
+  // served as plain text at /.well-known/openai-apps-challenge. Empty = 404.
+  openaiAppsChallenge: (process.env.OPENAI_APPS_CHALLENGE ?? "").trim(),
   databaseUrl: process.env.DATABASE_URL ?? "",
   // Google sign-in is optional: the button and /auth/google routes activate
   // only when both values are set.
@@ -116,6 +125,12 @@ export function assertConfig(): void {
       /* refused below */
     }
     if (!LOOPBACK.has(baseHost)) throw new Error("CIMD_ALLOW_LOOPBACK is for a local test setup only (BASE_URL on loopback).");
+  }
+  if (!config.reviewEmail !== !config.reviewPasswordHash) {
+    throw new Error("REVIEW_EMAIL and REVIEW_PASSWORD_HASH go together: set both or neither.");
+  }
+  if (config.reviewEmail && (config.reviewEmail === config.userEmail || config.adminEmails.includes(config.reviewEmail))) {
+    throw new Error("REVIEW_EMAIL must not be the operator's or an admin's address: the review account is rewritten with sample data.");
   }
   if (config.adminEmails.length && !(config.googleClientId && config.googleClientSecret)) {
     console.warn("[admin] ADMIN_EMAILS is set, but Google sign-in is not configured: /admin stays off.");

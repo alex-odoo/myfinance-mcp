@@ -45,5 +45,7 @@ Server URL: https://myfinance-mcp.com/mcp (Streamable HTTP, OAuth 2.1 with PKCE,
 - https://myfinance-mcp.com/blog/is-it-safe-to-share-financial-data-with-ai : six-question safety checklist for any AI finance tool
 - https://myfinance-mcp.com/blog/import-bank-statement-into-ai : importing CSV/PDF bank statements through AI with deduplication and reconciliation
 - https://myfinance-mcp.com/blog/what-is-an-mcp-server-for-personal-finance : MCP explained in plain words, bridge vs standalone finance servers
-- https://myfinance-mcp.com/privacy : privacy policy and terms
+- https://myfinance-mcp.com/privacy : privacy policy
+- https://myfinance-mcp.com/terms : terms of service
+- https://myfinance-mcp.com/support : help, common fixes and contact
 - https://github.com/alex-odoo/myfinance-mcp : open-source repository (MIT)

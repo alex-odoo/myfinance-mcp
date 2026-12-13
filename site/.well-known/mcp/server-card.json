@@ -1,7 +1,7 @@
 {
   "serverInfo": {
     "name": "myfinancemcp",
-    "version": "0.21.0"
+    "version": "0.21.1"
   },
   "authentication": {
     "required": true,
@@ -204,6 +204,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },
@@ -468,6 +469,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },
@@ -549,6 +551,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },
@@ -833,6 +836,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },
@@ -853,6 +857,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },
@@ -964,6 +969,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },
@@ -1180,6 +1186,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     },

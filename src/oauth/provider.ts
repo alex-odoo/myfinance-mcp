@@ -281,7 +281,8 @@ function storableClientMetadata(client: RegisteredClient): RegisteredClient {
 /**
  * OAuth 2.1 provider. Sign-in is Google or a one-time code sent by email (an
  * account is created on the first sign-in of either), or email + password
- * (only the env-bootstrapped operator account has a password). Pending auth requests and login rate limits are in-memory
+ * (only the env-bootstrapped operator account and the directory reviewers'
+ * account have one). Pending auth requests and login rate limits are in-memory
  * (single instance, short TTL); everything durable lives in Supabase via
  * OAuthStore.
  */

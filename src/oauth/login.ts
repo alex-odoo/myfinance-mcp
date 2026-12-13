@@ -80,8 +80,9 @@ export function loginPage(requestId: string, client?: LoginClient, error?: strin
     <button type="submit">Sign in</button>
   </form>`
     : "";
-  // Only the operator account has a password: with email codes on, its form
-  // stays folded away instead of reading as the way in for everyone.
+  // Only the operator and the directory reviewers' account have a password:
+  // with email codes on, the form stays folded away instead of reading as the
+  // way in for everyone.
   const body = emailForm
     ? `${emailForm}
   <details class="pw"><summary>Sign in with a password</summary>${passwordForm}</details>`

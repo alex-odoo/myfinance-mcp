@@ -487,6 +487,11 @@ async function main(): Promise<void> {
         TELEGRAM_CHAT_ID: "",
         // The run sends summaries itself (runDigests with a fixed clock).
         DIGEST_INTERVAL_MS: "0",
+        // Directory review: the challenge token is served; the review account
+        // is driven in process (13f), never from a developer's .env.
+        OPENAI_APPS_CHALLENGE: "e2e-challenge-token",
+        REVIEW_EMAIL: "",
+        REVIEW_PASSWORD_HASH: "",
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -1469,6 +1474,16 @@ async function main(): Promise<void> {
       !toolNames.some((n: string) => LEGACY_TOOLS.has(n)),
     JSON.stringify(toolNames)
   );
+
+  // 11a. Directory review (Claude, ChatGPT): every listed tool carries a title
+  // and explicit readOnlyHint, destructiveHint and openWorldHint; a read-only
+  // tool says destructiveHint false (ChatGPT asks for all three spelled out).
+  const unannotated = (list.json?.result?.tools ?? []).filter((t: any) => {
+    const a = t.annotations ?? {};
+    const explicit = ["readOnlyHint", "destructiveHint", "openWorldHint"].every((k) => typeof a[k] === "boolean");
+    return !t.title || !explicit || (a.readOnlyHint === true && a.destructiveHint !== false);
+  });
+  ok("tools/list: title + explicit readOnly/destructive/openWorld hints on every tool", unannotated.length === 0, unannotated.map((t: any) => t.name).join(", "));
 
   // 11b. MCP Apps: tool _meta links + UI resource served
   const sumTool = (list.json?.result?.tools ?? []).find((t: any) => t.name === "get_summary");
@@ -3717,7 +3732,112 @@ async function main(): Promise<void> {
       await m.close();
 
       for (const s of [a, b, c, bank, d, w]) await s.close();
+
+      // 13f. Directory reviewers' account (src/review.ts): written through the
+      // tools, recreated after an erase (at sign-in), rewritten when a week
+      // old, never put on a real account, retired when no longer configured.
+      {
+        const { ensureReviewAccount, REVIEW_SAMPLE_MAX_AGE_MS } = await import("../src/review");
+        const { config: cfg } = await import("../src/config");
+        const { verifyLogin } = await import("../src/users");
+        const saved = { email: cfg.reviewEmail, hash: cfg.reviewPasswordHash };
+        const rvEmail = `review-${randomBytes(4).toString("hex")}@test.local`;
+        const rvEmail2 = `review-${randomBytes(4).toString("hex")}@test.local`;
+        createdUserEmails.push(rvEmail, rvEmail2);
+        cfg.reviewEmail = rvEmail;
+        cfg.reviewPasswordHash = await Bun.password.hash("review-e2e-pw");
+        // One clock for the first write and the rewrite, so a run across
+        // midnight compares the same sample.
+        const rvNow = new Date();
+        try {
+          await ensureReviewAccount({ now: rvNow });
+          const rv = await cdb.user.findUniqueOrThrow({ where: { email: rvEmail } });
+          const records = await cdb.transaction.count({ where: { userId: rv.id } });
+          const r = await inProcess(rv.id);
+          const rAcc = await r.tool("get_accounts");
+          const rSum = await r.tool("get_summary");
+          const rRec = await r.tool("get_recurring");
+          const rBud = await r.tool("get_budget_progress");
+          await r.close();
+          ok(
+            "review account: sample written through the tools (USD, 3 accounts, budgets, marked and dated)",
+            rv.reviewAccount && !!rv.reviewSeededAt && rv.baseCurrency === "USD" && records > 100 &&
+              (rAcc.json?.accounts ?? []).length >= 3 && /groceries/.test(rBud.text),
+            `${records} | ${rAcc.text.slice(0, 200)} | ${rBud.text.slice(0, 200)}`
+          );
+          const card = (rAcc.json?.accounts ?? []).find((a: any) => a.name === "Credit card");
+          ok(
+            "review account: summary, recurring bills and a card that gets paid off",
+            !rSum.isError && Number(rSum.json?.total_expense) > 0 && /Netflix|Spotify/i.test(rRec.text) && card && Math.abs(Number(card.balance ?? 0)) < 3000,
+            `${rSum.text.slice(0, 160)} | ${JSON.stringify(card)} | ${rRec.text.slice(0, 200)}`
+          );
+          ok("review account: password sign-in works", (await verifyLogin(rvEmail, "review-e2e-pw"))?.id === rv.id);
+
+          await ensureReviewAccount({ now: rvNow });
+          const again = await cdb.user.findUniqueOrThrow({ where: { email: rvEmail } });
+          ok("review account: a fresh sample is left alone", again.reviewSeededAt?.getTime() === rv.reviewSeededAt?.getTime());
+
+          await cdb.user.update({ where: { id: rv.id }, data: { reviewSeededAt: new Date(rvNow.getTime() - REVIEW_SAMPLE_MAX_AGE_MS - 60_000), baseCurrency: "EUR" } });
+          await ensureReviewAccount({ now: rvNow });
+          const rewritten = await cdb.user.findUniqueOrThrow({ where: { id: rv.id } });
+          const recordsAfter = await cdb.transaction.count({ where: { userId: rv.id } });
+          ok(
+            "review account: a week-old sample is rewritten, settings back to USD, nothing doubled",
+            // EUR -> USD shows the rewrite ran; the same clock gives the same sample.
+            rewritten.reviewSeededAt?.getTime() === rvNow.getTime() && rewritten.baseCurrency === "USD" && recordsAfter === records,
+            `${records} -> ${recordsAfter}, ${rewritten.baseCurrency}`
+          );
+
+          // A rotated password ends the sessions the old one opened.
+          await cdb.oauthAccessToken.create({
+            data: { token: randomBytes(16).toString("hex"), clientId: "e2e-review", scopes: [], userId: rv.id, expiresAt: new Date(Date.now() + 3_600_000) },
+          });
+          cfg.reviewPasswordHash = await Bun.password.hash("review-e2e-pw-2");
+          await ensureReviewAccount({ now: rvNow });
+          ok(
+            "review account: a new password signs in, the old one and its sessions do not",
+            (await cdb.oauthAccessToken.count({ where: { userId: rv.id } })) === 0 &&
+              (await verifyLogin(rvEmail, "review-e2e-pw")) === null &&
+              (await verifyLogin(rvEmail, "review-e2e-pw-2"))?.id === rv.id
+          );
+          cfg.reviewPasswordHash = await Bun.password.hash("review-e2e-pw");
+          await ensureReviewAccount({ now: rvNow });
+
+          await cdb.user.delete({ where: { id: rv.id } }); // what delete_all_data leaves behind
+          ok("review account: a wrong password never recreates it", (await verifyLogin(rvEmail, "nope")) === null && !(await cdb.user.findUnique({ where: { email: rvEmail } })));
+          const back = await verifyLogin(rvEmail, "review-e2e-pw");
+          const backRecords = back ? await cdb.transaction.count({ where: { userId: back.id } }) : 0;
+          ok("review account: erased by a reviewer, back with its sample at the next sign-in", !!back && backRecords > 100, `${backRecords}`);
+
+          const real = await fresh();
+          cfg.reviewEmail = real.email;
+          await ensureReviewAccount();
+          const untouched = await cdb.user.findUniqueOrThrow({ where: { id: real.id } });
+          const goneOld = await cdb.user.findUnique({ where: { email: rvEmail } });
+          ok(
+            "review account: a real account's address is never taken over; the previous review account is retired",
+            !untouched.passwordHash && !untouched.reviewAccount && !goneOld,
+            `${!!untouched.passwordHash} ${untouched.reviewAccount} ${!!goneOld}`
+          );
+
+          cfg.reviewEmail = rvEmail2;
+          await ensureReviewAccount();
+          cfg.reviewEmail = "";
+          await ensureReviewAccount();
+          ok("review account: unset REVIEW_EMAIL retires it", !(await cdb.user.findUnique({ where: { email: rvEmail2 } })));
+        } finally {
+          cfg.reviewEmail = saved.email;
+          cfg.reviewPasswordHash = saved.hash;
+        }
+      }
     }
+    const challenge = await fetch(`${BASE}/.well-known/openai-apps-challenge`);
+    const challengeBody = await challenge.text();
+    ok(
+      "openai-apps-challenge: the configured token, plain text",
+      challenge.status === 200 && challengeBody === "e2e-challenge-token" && /text\/plain/.test(challenge.headers.get("content-type") ?? ""),
+      `${challenge.status} ${challengeBody.slice(0, 40)}`
+    );
   } else {
     const settings = await mcpCall(tokens.access_token, {
       jsonrpc: "2.0",

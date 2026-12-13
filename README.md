@@ -136,6 +136,9 @@ Database TLS: Supabase hosts are verified against Supabase's root CA automatical
 | `EB_PRIVATE_KEY_B64`          | _(optional)_ Base64 of the Enable Banking application's private key PEM |
 | `EB_API_ORIGIN`               | _(optional)_ Enable Banking API origin, default `https://api.enablebanking.com` |
 | `BANK_SYNC_EMAILS`            | _(optional)_ Sign-in emails offered the `bank` tool, comma-separated; on your own instance, your own email |
+| `REVIEW_EMAIL`                | _(optional)_ Directory reviewers' account: password sign-in, sample data rewritten weekly; set together with `REVIEW_PASSWORD_HASH` |
+| `REVIEW_PASSWORD_HASH`        | _(optional)_ Its password hash (same command as below) |
+| `OPENAI_APPS_CHALLENGE`       | _(optional)_ ChatGPT directory domain token, served at `/.well-known/openai-apps-challenge` |
 | `REFRESH_REUSE_GRACE_MS`      | _(optional)_ How long a rotated refresh token keeps working, default `30000` (parallel refreshes) |
 | `AUTO_SYNC_INTERVAL_MS`       | _(optional)_ Bank auto-sync tick, default hourly (syncs connections >20h stale); `0` disables |
 
