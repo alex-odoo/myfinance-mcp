@@ -1484,6 +1484,18 @@ async function main(): Promise<void> {
     return !t.title || !explicit || (a.readOnlyHint === true && a.destructiveHint !== false);
   });
   ok("tools/list: title + explicit readOnly/destructive/openWorld hints on every tool", unannotated.length === 0, unannotated.map((t: any) => t.name).join(", "));
+  // The Claude directory scanner reads each parameter on its own (a `$ref` to
+  // a sibling showed as "add a type", 2026-12-22) and the title from
+  // annotations.title.
+  const unscannable = (list.json?.result?.tools ?? []).flatMap((t: any) => {
+    const bad = Object.entries(t.inputSchema?.properties ?? {})
+      .filter(([, p]: [string, any]) => !p?.type && !p?.anyOf && !p?.oneOf && !p?.enum)
+      .map(([k]) => `${t.name}.${k}`);
+    if (JSON.stringify(t.inputSchema ?? {}).includes('"$ref"')) bad.push(`${t.name}: $ref`);
+    if (t.annotations?.title !== t.title) bad.push(`${t.name}: annotations.title`);
+    return bad;
+  });
+  ok("tools/list: every parameter typed, no $ref, annotations.title = title", unscannable.length === 0, unscannable.join(", "));
 
   // 11b. MCP Apps: tool _meta links + UI resource served
   const sumTool = (list.json?.result?.tools ?? []).find((t: any) => t.name === "get_summary");

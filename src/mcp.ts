@@ -53,9 +53,18 @@ export function buildMcpServer(userId: string, options: FinanceToolOptions): Mcp
   return server;
 }
 
+type ListedTool = {
+  name: string;
+  title?: string;
+  annotations?: Record<string, unknown>;
+  inputSchema?: unknown;
+  outputSchema?: unknown;
+};
+
 /**
- * Leaves `hidden` out of tools/list while they stay callable. The SDK has no
- * hidden tools, so the list handler McpServer installed is wrapped; it sits
+ * Leaves `hidden` out of tools/list while they stay callable, and lists each
+ * tool the way directory scanners read it (listedForDirectories). The SDK has
+ * no hidden tools, so the list handler McpServer installed is wrapped; it sits
  * in a private map of the protocol layer. If an SDK update moves it, this
  * throws when the first server is built (every request, and the e2e gate),
  * instead of silently listing the old tools again.
@@ -66,7 +75,47 @@ function hideTools(server: McpServer, hidden: ReadonlySet<string>): void {
   const list = handlers?.get("tools/list");
   if (!handlers || !list) throw new Error("MCP SDK internals changed: no tools/list handler to wrap (hideTools in src/mcp.ts)");
   handlers.set("tools/list", async (request, extra) => {
-    const result = (await list(request, extra)) as { tools: Array<{ name: string }> };
-    return { ...result, tools: result.tools.filter((tool) => !hidden.has(tool.name)) };
+    const result = (await list(request, extra)) as { tools: ListedTool[] };
+    return { ...result, tools: result.tools.filter((tool) => !hidden.has(tool.name)).map(listedForDirectories) };
   });
+}
+
+/**
+ * Directory scanners (Claude, ChatGPT) read each parameter on its own: the
+ * `$ref` that zod-to-json-schema writes for a schema used twice in one tool
+ * (dateSchema for from/to, currencySchema for currency/received_currency)
+ * shows there as a parameter without a type. Local refs are inlined, and the
+ * title is repeated in annotations.title, where the listings look for it.
+ */
+function listedForDirectories(tool: ListedTool): ListedTool {
+  return {
+    ...tool,
+    inputSchema: inlineRefs(tool.inputSchema),
+    ...(tool.outputSchema !== undefined ? { outputSchema: inlineRefs(tool.outputSchema) } : {}),
+    ...(tool.title ? { annotations: { title: tool.title, ...tool.annotations } } : {}),
+  };
+}
+
+/** Replaces each local `$ref` ("#/...") with the node it points to; the referring node's own keys (its description) win. */
+export function inlineRefs(schema: unknown): unknown {
+  const resolve = (pointer: string): unknown =>
+    pointer
+      .slice(2)
+      .split("/")
+      .map((key) => key.replace(/~1/g, "/").replace(/~0/g, "~"))
+      .reduce<unknown>((node, key) => (node && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined), schema);
+  const walk = (node: unknown, seen: ReadonlySet<string>): unknown => {
+    if (Array.isArray(node)) return node.map((item) => walk(item, seen));
+    if (!node || typeof node !== "object") return node;
+    const { $ref: ref, ...own } = node as Record<string, unknown>;
+    if (typeof ref === "string" && ref.startsWith("#/") && !seen.has(ref)) {
+      const target = resolve(ref);
+      if (target && typeof target === "object" && !Array.isArray(target)) {
+        return walk({ ...(target as Record<string, unknown>), ...own }, new Set([...seen, ref]));
+      }
+    }
+    const out = Object.fromEntries(Object.entries(own).map(([key, value]) => [key, walk(value, seen)]));
+    return ref === undefined ? out : { $ref: ref, ...out };
+  };
+  return walk(schema, new Set());
 }
