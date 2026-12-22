@@ -94,11 +94,10 @@ let serverProc: Subprocess | null = null;
 const createdClients: string[] = [];
 /** Spawn-mode test user, to prove delete_all_data leaves nothing keyed to it. */
 let testUserId = "";
-let zenStub: { stop: (closeActiveConnections?: boolean) => void } | null = null;
 let ebStub: { stop: (closeActiveConnections?: boolean) => void } | null = null;
+/** 0.22.0: a user left with a ZenMoney link from before; the server's start retires it. */
+let zenRetireeId = "";
 
-const ZEN_PORT = 8791;
-const ZEN_TOKEN = "zen-e2e-token-0123456789";
 const EB_PORT = 8792;
 const MAIL_PORT = 8793;
 /** Every email the spawned server sent (Resend stub): sign-in codes and signup notices. */
@@ -215,85 +214,6 @@ function startMailStub() {
 }
 /** USD credit of the EB cross-currency pair, derived from the cached real rate (main). */
 let ebFxCredit = "0.00";
-
-/**
- * ZenMoney Diff API stub. Phases keyed by the cursor the server sends:
- * 0 -> full fixture; 1000 -> incremental (one changed row + deletions);
- * anything else (incl. the token-validation call with cursor=now) -> empty diff.
- */
-function startZenStub() {
-  const instruments = [
-    { id: 3, shortTitle: "EUR" },
-    { id: 9, shortTitle: "USDT" }, // crypto: no 3-letter code
-  ];
-  const accounts = [
-    { id: "za-card", title: "Zen Card", type: "ccard", instrument: 3, balance: 900 },
-    { id: "za-cash", title: "Zen Cash", type: "cash", instrument: 3, balance: 100 },
-    { id: "za-loan", title: "Zen Loan", type: "loan", instrument: 3, balance: -5000 },
-    { id: "za-arch", title: "Old Card", type: "ccard", instrument: 3, balance: 0, archive: true },
-    { id: "za-usdt", title: "MEXC Spot", type: "ccard", instrument: 9, balance: 42 },
-  ];
-  const tags = [
-    { id: "zt-food", title: "Продукты" },
-    { id: "zt-garage", title: "Гараж" },
-    { id: "zt-salary", title: "Зарплата" },
-  ];
-  const merchants = [{ id: "zm-lidl", title: "Lidl" }];
-  const tx = (o: Record<string, unknown>) => ({
-    income: 0,
-    outcome: 0,
-    incomeAccount: null,
-    outcomeAccount: null,
-    incomeInstrument: null,
-    outcomeInstrument: null,
-    changed: 900,
-    ...o,
-  });
-  return Bun.serve({
-    port: ZEN_PORT,
-    async fetch(req) {
-      if (new URL(req.url).pathname !== "/v8/diff/") return new Response("not found", { status: 404 });
-      if (req.headers.get("authorization") !== `Bearer ${ZEN_TOKEN}`)
-        return new Response("unauthorized", { status: 401 });
-      const body = (await req.json()) as { serverTimestamp: number };
-      if (body.serverTimestamp === 0) {
-        return Response.json({
-          serverTimestamp: 1000,
-          instrument: instruments,
-          account: accounts,
-          tag: tags,
-          merchant: merchants,
-          transaction: [
-            tx({ id: "zt1", date: "2026-07-10", outcome: 50, outcomeAccount: "za-card", outcomeInstrument: 3, tag: ["zt-food"], merchant: "zm-lidl" }),
-            tx({ id: "zt2", date: "2026-07-10", outcome: 20, outcomeAccount: "za-card", outcomeInstrument: 3, tag: ["zt-garage"] }),
-            tx({ id: "zt3", date: "2026-07-11", income: 1000, incomeAccount: "za-card", incomeInstrument: 3, tag: ["zt-salary"] }),
-            tx({ id: "zt4", date: "2026-07-11", outcome: 100, outcomeAccount: "za-card", outcomeInstrument: 3, income: 100, incomeAccount: "za-cash", incomeInstrument: 3 }),
-            tx({ id: "zt5", date: "2026-07-12", outcome: 30, outcomeAccount: "za-loan", outcomeInstrument: 3 }),
-            tx({ id: "zt6", date: "2026-07-12", outcome: 15, outcomeAccount: "za-card", outcomeInstrument: 3, mcc: 5812, payee: "Trattoria" }),
-            tx({ id: "zt7", date: "2026-07-12", outcome: 40, outcomeAccount: "za-card", outcomeInstrument: 3, income: 42, incomeAccount: "za-usdt", incomeInstrument: 9 }),
-          ],
-        });
-      }
-      if (body.serverTimestamp === 1000) {
-        return Response.json({
-          serverTimestamp: 2000,
-          instrument: instruments,
-          account: accounts,
-          tag: tags,
-          merchant: merchants,
-          transaction: [
-            tx({ id: "zt1", date: "2026-07-10", outcome: 55, outcomeAccount: "za-card", outcomeInstrument: 3, tag: ["zt-food"], merchant: "zm-lidl", changed: 1500 }),
-          ],
-          deletion: [
-            { id: "zt2", object: "transaction", stamp: 1500 },
-            { id: "zt3", object: "transaction", stamp: 1500 },
-          ],
-        });
-      }
-      return Response.json({ serverTimestamp: body.serverTimestamp + 1 });
-    },
-  });
-}
 
 /**
  * Enable Banking API stub. /auth returns a "bank consent" URL that points
@@ -429,7 +349,6 @@ async function main(): Promise<void> {
     process.env.EB_APP_ID = "e2e-eb-app";
     process.env.EB_PRIVATE_KEY_B64 = Buffer.from(ebKey).toString("base64");
     process.env.EB_API_ORIGIN = `http://localhost:${EB_PORT}`;
-    process.env.ZENMONEY_API_BASE = `http://localhost:${ZEN_PORT}`;
     // In-process checks (13c) build MCP servers here: links they mint must
     // point at the spawned server, and their mail goes to the local stub.
     process.env.BASE_URL = BASE;
@@ -452,7 +371,13 @@ async function main(): Promise<void> {
     const fxEurUsd = await convert(100, "EUR", "USD", new Date("2026-07-14T00:00:00.000Z"));
     ebFxCredit = (Math.round(fxEurUsd.converted * 1.01 * 100) / 100).toFixed(2);
     const hash = await Bun.password.hash(PASSWORD);
-    zenStub = startZenStub();
+    // 0.22.0: a ZenMoney link and the account it made, as an older server left them
+    const retiree = `zen-retiree-${randomBytes(4).toString("hex")}@test.local`;
+    createdUserEmails.push(retiree);
+    const zenUser = await db.user.create({ data: { email: retiree } });
+    zenRetireeId = zenUser.id;
+    await db.bankConnection.create({ data: { userId: zenUser.id, provider: "zenmoney", status: "active", tokenEnc: "e2e" } });
+    await db.account.create({ data: { userId: zenUser.id, name: "Zen Card", type: "bank", provider: "zenmoney", externalId: "za-card", currency: "EUR" } });
     ebStub = startEbStub();
     mailStub = startMailStub();
     googleStub = startGoogleStub();
@@ -470,7 +395,6 @@ async function main(): Promise<void> {
         GOOGLE_CLIENT_SECRET: "e2e-google-secret",
         GOOGLE_TOKEN_URL: `http://127.0.0.1:${googleStub.port}/token`,
         ADMIN_EMAILS: ADMIN_EMAIL,
-        ZENMONEY_API_BASE: `http://localhost:${ZEN_PORT}`,
         TOKEN_ENC_KEY: "ab".repeat(32),
         REFRESH_REUSE_GRACE_MS: String(E2E_REFRESH_GRACE_MS),
         SIGN_IN_REPEAT_WAIT_MS: String(E2E_SIGN_IN_REPEAT_WAIT_MS),
@@ -509,6 +433,18 @@ async function main(): Promise<void> {
   }
 
   console.log(`Gate A e2e against ${BASE}`);
+
+  // 0.22.0: the server's start retired the ZenMoney link: token gone, its account an ordinary one
+  if (zenRetireeId) {
+    const { db } = await import("../src/db");
+    const zenLinks = await db.bankConnection.count({ where: { userId: zenRetireeId } });
+    const zenAcc = await db.account.findFirst({ where: { userId: zenRetireeId, name: "Zen Card" } });
+    ok(
+      "a ZenMoney link is retired at start: link and token deleted, its account kept as an ordinary one",
+      zenLinks === 0 && !!zenAcc && zenAcc.provider === null && zenAcc.externalId === null,
+      JSON.stringify({ zenLinks, zenAcc })
+    );
+  }
 
   // 0. Public landing stats: counts only, never amounts
   const statsRes = await fetch(`${BASE}/api/stats`);
@@ -1464,7 +1400,7 @@ async function main(): Promise<void> {
   const LISTED = [
     "log_expense", "log_income", "log_transfer", "import_transactions", "get_summary", "get_transactions",
     "update_transaction", "delete_transactions", "categorize", "get_accounts", "manage_account", "set_budget", "get_budget_progress",
-    "get_recurring", "set_recurring", "get_settings", "update_settings", "export_data", "zenmoney", "delete_all_data",
+    "get_recurring", "set_recurring", "get_settings", "update_settings", "export_data", "delete_all_data",
   ];
   const { LEGACY_TOOLS } = await import("../src/tools");
   ok(
@@ -1987,145 +1923,6 @@ async function main(): Promise<void> {
       csvText.split("\n")[0]!.includes(",entity,account,counter_account,") && csvText.includes(",business") && !csvText.includes(",personal"),
       csvText.split("\n")[0]
     );
-
-    // 12k. ZenMoney connector: connect -> full sync -> incremental -> protections
-    const zenBad = await call("connect_zenmoney", { action: "paste_token", token: "wrong-token-000000" });
-    ok("zenmoney rejects bad token", isErr(zenBad), JSON.stringify(zenBad.json));
-
-    const zenConn = payload(await call("connect_zenmoney", { action: "paste_token", token: ZEN_TOKEN }));
-    ok("zenmoney connect", zenConn.connected === true, JSON.stringify(zenConn));
-
-    // Hand-logged twin the sync must merge instead of duplicating (15 EUR = zt6)
-    const twin = payload(await call("log_expense", { amount: 15, currency: "EUR", category: "restaurants", merchant: "Trattoria", date: "2026-07-12" }));
-    ok("zen twin pre-logged", !!twin.id);
-
-    // P1/P2: same-name account owned by ANOTHER provider - zen must NOT adopt
-    // it (create with suffix instead) and must warn about the overlap.
-    const { db: pdb } = await import("../src/db");
-    const zenUser = await pdb.user.findFirstOrThrow({ where: { email: EMAIL } });
-    await pdb.account.create({
-      data: { userId: zenUser.id, name: "Zen Cash", type: "cash", provider: "enablebanking", externalId: "eb-foreign", currency: "EUR" },
-    });
-
-    const zs1 = payload(await call("sync_zenmoney", {}));
-    ok(
-      "zen first sync report",
-      zs1.first_sync === true &&
-        zs1.accounts_created === 2 &&
-        zs1.accounts_synced === 2 &&
-        zs1.accounts_skipped?.length === 3 &&
-        zs1.imported === 3 &&
-        zs1.transfers === 2 &&
-        zs1.manual_twins_merged === 1 &&
-        zs1.rows_on_unsynced_accounts === 1 &&
-        zs1.balances_anchored === 2,
-      JSON.stringify(zs1)
-    );
-    ok(
-      "zen unmapped tag surfaced",
-      zs1.unmapped_tags?.length === 1 && zs1.unmapped_tags[0].tag === "Гараж" && zs1.unmapped_tags[0].count === 1,
-      JSON.stringify(zs1.unmapped_tags)
-    );
-    ok(
-      "zen skips cross-provider adopt + overlap warning",
-      zs1.overlap_warnings?.length === 1 &&
-        zs1.overlap_warnings[0].created_account === "Zen Cash (EUR)" &&
-        zs1.overlap_warnings[0].existing_account === "Zen Cash" &&
-        zs1.overlap_warnings[0].existing_provider === "enablebanking",
-      JSON.stringify(zs1.overlap_warnings)
-    );
-
-    ok(
-      "zen skips a crypto account with its reason instead of failing the sync",
-      zs1.accounts_skipped?.some((a: any) => a.title === "MEXC Spot" && /USDT/.test(a.reason) && /ISO/.test(a.reason)),
-      JSON.stringify(zs1.accounts_skipped)
-    );
-    const zenCrypto = await pdb.transaction.findFirst({ where: { userId: zenUser.id, externalId: "zenmoney:zt7" } });
-    ok(
-      "a transfer into the skipped crypto account stays one-legged on the synced side",
-      zenCrypto?.type === "transfer" && zenCrypto.currency === "EUR" && zenCrypto.counterAccountId === null && /MEXC Spot \(not synced\)/.test(zenCrypto.note ?? ""),
-      JSON.stringify({ type: zenCrypto?.type, currency: zenCrypto?.currency, note: zenCrypto?.note })
-    );
-
-    // A sync failing for days: the read tools say so, autosync backs off
-    const zenRow = await pdb.bankConnection.findFirstOrThrow({ where: { userId: zenUser.id, provider: "zenmoney" } });
-    await pdb.bankConnection.update({
-      where: { id: zenRow.id },
-      data: { lastError: "ZenMoney answered 503", lastFailedAt: new Date(), lastSyncAt: new Date(Date.now() - 3 * 86_400_000) },
-    });
-    const zenFailing = payload(await call("get_summary", {}));
-    ok(
-      "get_summary carries sync_failing for a link failing for days",
-      zenFailing.bank_notice?.length === 1 &&
-        zenFailing.bank_notice[0].problem === "sync_failing" &&
-        zenFailing.bank_notice[0].source === "ZenMoney" &&
-        zenFailing.bank_notice[0].detail === "ZenMoney answered 503",
-      JSON.stringify(zenFailing.bank_notice)
-    );
-    const { runAutoSync: zenAuto } = await import("../src/autosync");
-    const zenBack = await zenAuto(zenUser.id);
-    ok("autosync backs off a ZenMoney link that just failed", zenBack.due === 0 && zenBack.backoff === 1, JSON.stringify(zenBack));
-    // An informational lastError after a success (skipped unpriced rows) is not a failure
-    await pdb.bankConnection.update({ where: { id: zenRow.id }, data: { lastFailedAt: null } });
-    const zenNoted = payload(await call("get_summary", {}));
-    ok("a lastError without a failure raises no notice", zenNoted.bank_notice === undefined, JSON.stringify(zenNoted.bank_notice));
-    await pdb.bankConnection.update({ where: { id: zenRow.id }, data: { lastError: zenRow.lastError, lastSyncAt: zenRow.lastSyncAt } });
-
-    const zenAccs = payload(await call("get_accounts", {}));
-    const zenCard = zenAccs.accounts.find((a: any) => a.name === "Zen Card");
-    ok("zen balances anchored", zenCard?.balance === 900 && zenCard?.anchored_at, JSON.stringify(zenCard));
-
-    const zenLidl = payload(await call("get_transactions", { merchant: "Lidl" }));
-    ok(
-      "zen tag dictionary mapped",
-      zenLidl.count === 1 && zenLidl.transactions[0].category === "groceries",
-      JSON.stringify(zenLidl.transactions)
-    );
-    const zenTwin = payload(await call("get_transactions", { merchant: "Trattoria" }));
-    ok(
-      "zen twin merged to synced account, category kept",
-      zenTwin.count === 1 && zenTwin.transactions[0].account === "Zen Card" && zenTwin.transactions[0].category === "restaurants",
-      JSON.stringify(zenTwin.transactions)
-    );
-
-    // User edits the salary row -> incremental sync must NOT delete it
-    const zenSalary = payload(await call("get_transactions", { category: "salary" }));
-    ok("zen salary imported", zenSalary.count === 1, JSON.stringify(zenSalary));
-    await Bun.sleep(2100); // outlive the touch grace window
-    const touchUpd = payload(await call("update_transaction", { id: zenSalary.transactions[0].id, note: "user edit" }));
-    ok("zen salary touched by user", touchUpd.updated === true);
-
-    const zs2 = payload(await call("sync_zenmoney", {}));
-    ok(
-      "zen incremental: update + deletion + user-edit protection",
-      zs2.first_sync === false &&
-        zs2.imported === 0 &&
-        zs2.updated === 1 &&
-        zs2.deleted === 1 &&
-        zs2.kept_user_modified === 1,
-      JSON.stringify(zs2)
-    );
-    const zenLidl2 = payload(await call("get_transactions", { merchant: "Lidl" }));
-    ok("zen changed amount applied", zenLidl2.transactions[0].amount === 55, JSON.stringify(zenLidl2.transactions));
-    const zenSalary2 = payload(await call("get_transactions", { category: "salary" }));
-    ok("zen user-edited row survived deletion", zenSalary2.count === 1);
-
-    const zs3 = payload(await call("sync_zenmoney", {}));
-    ok("zen idempotent re-sync", zs3.imported === 0 && zs3.updated === 0 && zs3.deleted === 0, JSON.stringify(zs3));
-    ok("zen overlap warning fires only on creation", zs3.overlap_warnings === undefined, JSON.stringify(zs3));
-
-    const zenStatus = payload(await call("connect_zenmoney", { action: "status" }));
-    ok(
-      "zen status",
-      zenStatus.connected === true && zenStatus.status === "active" && zenStatus.accounts_synced === 2 && !!zenStatus.last_sync,
-      JSON.stringify(zenStatus)
-    );
-    const zenDisc = payload(await call("connect_zenmoney", { action: "disconnect" }));
-    ok("zen disconnect", zenDisc.disconnected === true);
-    const zenSyncAfter = await call("sync_zenmoney", {});
-    ok("zen sync after disconnect errors", isErr(zenSyncAfter));
-    const zenLidl3 = payload(await call("get_transactions", { merchant: "Lidl" }));
-    ok("zen imported rows kept after disconnect", zenLidl3.count === 1);
 
     // 12eb. Enable Banking connector: consent flow + sync semantics
     const ebList = payload(await call("connect_bank", { action: "list_banks", country: "FI" }));
@@ -2906,8 +2703,8 @@ async function main(): Promise<void> {
       ok("the allowlisted account is", await bankSyncOffered(testUserId));
       const plainNames = await a.names();
       ok(
-        "without bank sync the tool list has no bank tool, ZenMoney stays",
-        !plainNames.includes("bank") && !plainNames.includes("connect_bank") && plainNames.includes("zenmoney"),
+        "without bank sync the tool list has no bank tool, and ZenMoney is gone (0.22.0)",
+        !plainNames.includes("bank") && !plainNames.includes("connect_bank") && !plainNames.some((n) => /zenmoney/.test(n)),
         JSON.stringify(plainNames)
       );
       const hiddenBank = await a.tool("connect_bank", { action: "status" });
@@ -3101,7 +2898,7 @@ async function main(): Promise<void> {
       await em.close();
       // A bank link that is bringing records is not an empty account.
       const uLinked = await fresh();
-      await cdb.bankConnection.create({ data: { userId: uLinked.id, provider: "zenmoney", status: "active", tokenEnc: "e2e" } });
+      await cdb.bankConnection.create({ data: { userId: uLinked.id, provider: "enablebanking", status: "active", tokenEnc: "e2e" } });
       const linkedSession = await inProcess(uLinked.id);
       ok("an account with an active bank link gets no first-record next", !(await linkedSession.tool("get_accounts")).json.next);
       await linkedSession.close();
@@ -3292,7 +3089,7 @@ async function main(): Promise<void> {
       await of.close();
 
       // 0.20.0: a span of days is cached from ONE request per source (a first
-      // ZenMoney sync of ten years asked 1,260 single days, and one failure stopped it).
+      // sync of ten years asked 1,260 single days, and one failure stopped it).
       // These checks talk to the live sources; an outage skips them instead of blocking a deploy.
       const { prefetchRates } = await import("../src/fx");
       const at = (d: string) => new Date(`${d}T00:00:00.000Z`);
@@ -3605,7 +3402,7 @@ async function main(): Promise<void> {
       const later = await fresh({ currencySetAt: new Date(), timezone: "Europe/Madrid" });
       const lr = await inProcess(later.id);
       await lr.tool("set_recurring", { name: "Gym", amount: 40, cadence: "monthly", next_date: madridToday, category: "health", auto_log: true });
-      await cdb.bankConnection.create({ data: { userId: later.id, provider: "zenmoney", status: "error" } });
+      await cdb.bankConnection.create({ data: { userId: later.id, provider: "enablebanking", status: "error" } });
       const laterRun = await rec.runRecurring(new Date(), later.id);
       ok(
         "a sync connected after saving stops the auto-log (the sync brings the charge)",
@@ -3653,9 +3450,9 @@ async function main(): Promise<void> {
         omImport.text.slice(0, 500)
       );
       await om.close();
-      // Not with a bank or ZenMoney sync connected
+      // Not with a bank sync connected
       const synced = await fresh({ currencySetAt: new Date() });
-      await cdb.bankConnection.create({ data: { userId: synced.id, provider: "zenmoney", status: "active" } });
+      await cdb.bankConnection.create({ data: { userId: synced.id, provider: "enablebanking", status: "active" } });
       const sr = await inProcess(synced.id);
       const refused = await sr.tool("set_recurring", { name: "Rent", amount: 500, cadence: "monthly", next_date: madridToday, auto_log: true });
       ok("auto_log is refused while a sync is connected", refused.isError && /sync/.test(refused.text), refused.text);
@@ -3732,10 +3529,6 @@ async function main(): Promise<void> {
       );
       const mTrend = await m.tool("get_summary", { trend_months: 3 });
       ok("get_summary trend_months runs the monthly trend", !mTrend.isError && Array.isArray(mTrend.json?.months) && mTrend.json.months.length === 3, mTrend.text.slice(0, 300));
-      const mZen = await m.tool("zenmoney", { action: "status" });
-      ok("zenmoney status reaches connect_zenmoney", mZen.json?.connected === false && /paste_token/.test(mZen.json?.hint ?? ""), mZen.text.slice(0, 200));
-      const mZenSync = await m.tool("zenmoney", { action: "sync" });
-      ok("zenmoney sync reaches sync_zenmoney (not connected: says how to connect)", mZenSync.isError && /zenmoney action=paste_token/.test(mZenSync.text), mZenSync.text.slice(0, 200));
       const mSettings = await m.tool("get_settings");
       ok("get_settings names the account and the server version (ping's job)", mSettings.json?.email === um.email && typeof mSettings.json?.server_version === "string");
       const shopRow = (await cdb.transaction.findFirstOrThrow({ where: { userId: um.id, merchant: "Shop" } })).id;
@@ -4107,9 +3900,8 @@ try {
     }
   }
   (serverProc as Subprocess | null)?.kill();
-  // The Zen stub's listener would otherwise keep the Bun event loop alive
+  // The stubs' listeners would otherwise keep the Bun event loop alive
   // forever after main() returns - the script must exit for the deploy gate.
-  (zenStub as { stop: (closeActiveConnections?: boolean) => void } | null)?.stop(true);
   (ebStub as { stop: (closeActiveConnections?: boolean) => void } | null)?.stop(true);
   (mailStub as { stop: (closeActiveConnections?: boolean) => void } | null)?.stop(true);
   (googleStub as { stop: (closeActiveConnections?: boolean) => void } | null)?.stop(true);

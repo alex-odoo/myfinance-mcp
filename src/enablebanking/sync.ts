@@ -5,7 +5,7 @@ import { convert, round2 } from "../fx";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from "../categories";
 import { merchantCategoryMap, normMerchant } from "../merchantMemory";
 import type { BankConnection, User } from "../generated/prisma/client";
-import { mccCategory } from "../zenmoney/mapping";
+import { mccCategory } from "../mcc";
 import { RowPricer, prefetchRates } from "../fx";
 import { ebTransactions, ebBalances, ebDerivedId, EbAuthError } from "./client";
 import type { EbTransaction, EbAccount } from "./client";
@@ -15,7 +15,7 @@ const MAX_PAGES_PER_ACCOUNT = 30; // per account per sync, shared by the increme
 const CURSOR_OVERLAP_DAYS = 5; // re-fetch a few days back; dedup absorbs the overlap
 const FX_PAIR_TOLERANCE = 0.02; // cross-currency transfer pairing: FX spread allowance
 
-// Same rule as ZenMoney sync: a row edited after import belongs to the user,
+// A row edited after import belongs to the user,
 // and sync writes pin updatedAt to createdAt so they never read as edits.
 const TOUCH_GRACE_MS = 2_000;
 const userTouched = (tx: { createdAt: Date; updatedAt: Date }) =>

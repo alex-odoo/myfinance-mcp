@@ -73,7 +73,7 @@ export interface OverlapWarning {
 
 export const OVERLAP_HINT =
   "These may be the SAME real bank account arriving from two sources, which will duplicate every transaction. " +
-  "Ask the user; if confirmed, disable one side with zenmoney or bank action=set_account_sync enabled=false, " +
+  "Ask the user; if confirmed, disable one side with bank action=set_account_sync enabled=false, " +
   "or unify history with manage_account action=merge.";
 
 interface MapEntry {

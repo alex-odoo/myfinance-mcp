@@ -10,9 +10,7 @@ import { DIGEST_CHOICES, digestAvailable, sendWelcome, startingPoint } from "./d
 import { DASHBOARD_TOOL_META } from "./ui";
 import { approvalInProgress, bankNoticeField, consentPhase } from "./bankNotice";
 import { asBaseSwitch, asBaseWriter } from "./baseGate";
-import { detectZenHost } from "./zenmoney/client";
-import { encryptToken, decryptToken } from "./zenmoney/crypto";
-import { syncZenMoney } from "./zenmoney/sync";
+import { encryptToken, decryptToken } from "./tokenCrypto";
 import { ebConfigured, ebAspsps, ebStartAuth, ebDeleteSession } from "./enablebanking/client";
 import { syncEnableBanking } from "./enablebanking/sync";
 import { merchantCategoryMap, normMerchant, rememberMerchantCategory } from "./merchantMemory";
@@ -34,7 +32,7 @@ function fitsType(category: string | undefined, type: TxType): category is strin
 
 /** What a model offers when direct bank sync cannot help: it works for every bank. */
 const STATEMENT_PATH =
-  "Any bank works without a connection: ask the user to export a statement (CSV or PDF from the bank's app or website, or screenshots of the transaction list), send it in this chat, and import every row with ONE import_transactions call. ZenMoney users can sync with the zenmoney tool.";
+  "Any bank works without a connection: ask the user to export a statement (CSV or PDF from the bank's app or website, or screenshots of the transaction list), send it in this chat, and import every row with ONE import_transactions call.";
 
 // Bank directory searches per user per hour: one script searched 146 times in a day.
 const BANK_SEARCHES_PER_HOUR = 20;
@@ -305,8 +303,6 @@ export const LEGACY_TOOLS: ReadonlySet<string> = new Set([
   "log_balance",
   "export_profile", // export_data
   "export_transactions",
-  "connect_zenmoney", // zenmoney
-  "sync_zenmoney",
   "connect_bank", // bank
   "sync_bank",
 ]);
@@ -752,7 +748,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         );
       }
       const counterLegs = await db.transaction.count({ where: { userId, counterAccountId: acc.id } });
-      // Detach any bank/ZenMoney sync mapping so connectors stop targeting a dead id.
+      // Detach any bank sync mapping so connectors stop targeting a dead id.
       const connections = await db.bankConnection.findMany({ where: { userId } });
       for (const c of connections) {
         const map = (c.accountMap ?? {}) as Record<string, { accountId: string; enabled: boolean }>;
@@ -803,8 +799,8 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       const src = await resolveAccount(userId, source);
       const dst = await resolveAccount(userId, target);
       if (src.id === dst.id) throw new Error("source and target are the same account.");
-      // Live = pulled by a connection. ZenMoney adopts hand-made accounts
-      // without setting provider, so the connection maps are the truth.
+      // Live = pulled by a connection. A connector may adopt a hand-made
+      // account without setting provider, so the connection maps are the truth.
       const connections = await db.bankConnection.findMany({ where: { userId } });
       type MapEntry = { accountId: string; enabled: boolean };
       const mappedIds = new Set(
@@ -817,7 +813,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       const isLive = (a: { id: string; provider: string | null }) => !!a.provider || mappedIds.has(a.id);
       if (isLive(src) && isLive(dst)) {
         throw new Error(
-          "Both accounts are live-linked to a bank source; merging two live feeds is not allowed. Disable one side instead (zenmoney or bank action=set_account_sync)."
+          "Both accounts are live-linked to a bank source; merging two live feeds is not allowed. Disable one side instead (bank action=set_account_sync)."
         );
       }
       const dryRun = dry_run === true;
@@ -1085,7 +1081,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       title: "Log transfer",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description:
-        "Move money between OWN accounts: card to brokerage, cash withdrawal, currency exchange. Never counted as spending or income.",
+        "Record a transfer the user made between their OWN accounts: card to brokerage, cash withdrawal, currency exchange. It only records it; no money moves. Never counted as spending or income.",
       inputSchema: {
         amount: z.number().positive().describe("Amount leaving the source account."),
         currency: currencySchema.optional().describe("Default: source account currency."),
@@ -1836,7 +1832,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         ...(await empty),
         ...setupNote(user, null),
         ...sortOther,
-        // Records that arrive by bank or ZenMoney sync never pass a write
+        // Records that arrive by bank sync never pass a write
         // tool: the summary is where such a user meets the offer. One offer
         // per answer: sorting other comes first, the email summary waits.
         ...(sortOther.sort_other ? {} : await digestOfferField(user)),
@@ -2551,7 +2547,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       title: "Save a recurring payment",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description:
-        "Save, change or remove a payment the user expects again (a subscription, rent, a bill). Saved ones show in get_recurring and in the email summary's 'Coming up'. With auto_log=true the expense is written on each date automatically: only for a fixed amount charged in this currency, and only for users who log by hand (refused while a bank or ZenMoney sync is connected: the sync brings the charge). A statement import merges an auto-logged row with the bank's row of the same amount within two days. Saving again under the same name changes it; remove=true deletes it (expenses already logged stay).",
+        "Save, change or remove a payment the user expects again (a subscription, rent, a bill). Saved ones show in get_recurring and in the email summary's 'Coming up'. With auto_log=true the expense is written on each date automatically: only for a fixed amount charged in this currency, and only for users who log by hand (refused while a bank sync is connected: the sync brings the charge). A statement import merges an auto-logged row with the bank's row of the same amount within two days. Saving again under the same name changes it; remove=true deletes it (expenses already logged stay).",
       inputSchema: {
         name: z.string().trim().min(1).max(60).describe("The payment as the user calls it, e.g. Netflix, Rent."),
         merchant: z
@@ -2604,7 +2600,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       const linked = (await db.bankConnection.count({ where: { userId } })) > 0;
       if (linked && args.auto_log === true) {
         throw new Error(
-          "auto_log is off for users with a bank or ZenMoney sync: the sync brings this charge itself, and a logged copy would count it twice. Save it with auto_log=false."
+          "auto_log is off for users with a bank sync: the sync brings this charge itself, and a logged copy would count it twice. Save it with auto_log=false."
         );
       }
       const autoLog = linked ? false : (args.auto_log ?? existing?.autoLog ?? false);
@@ -2662,7 +2658,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         ...(args.next_date && nextDate !== args.next_date
           ? { note: `${args.next_date} is past: the next date is ${nextDate}. Nothing was logged for past dates.` }
           : {}),
-        ...(existing?.autoLog && linked ? { auto_log_note: "auto_log is now off: a bank or ZenMoney sync is linked and brings this charge." } : {}),
+        ...(existing?.autoLog && linked ? { auto_log_note: "auto_log is now off: a bank sync is linked and brings this charge." } : {}),
         ...setupNote(await getUser(userId), adopted),
       });
     }
@@ -2929,7 +2925,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       title: "Export profile",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       description:
-        "Everything except the transactions, as one JSON (GDPR portability, or a backup before moving): settings, accounts with their balance snapshots, budgets, saved recurring payments, the per-merchant category rules learned from the user's fixes, and bank/ZenMoney links (status and synced accounts; never tokens). Transactions come from export_transactions.",
+        "Everything except the transactions, as one JSON (GDPR portability, or a backup before moving): settings, accounts with their balance snapshots, budgets, saved recurring payments, the per-merchant category rules learned from the user's fixes, and bank links (status and synced accounts; never tokens). Transactions come from export_transactions.",
       inputSchema: {},
     },
     async () => {
@@ -2989,9 +2985,9 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
             return {
               provider: c.provider,
               status: c.status,
-              ...(c.provider === "enablebanking"
-                ? { bank: meta.aspsp?.name, country: meta.aspsp?.country, consent_valid_until: meta.validUntil }
-                : { backend: c.apiBase.replace("https://api.", "") }),
+              bank: meta.aspsp?.name,
+              country: meta.aspsp?.country,
+              consent_valid_until: meta.validUntil,
               connected_at: c.createdAt.toISOString(),
               last_sync: c.lastSyncAt?.toISOString() ?? null,
               accounts: (await connectionAccounts(c)).map((a) => ({ account: a.name, enabled: a.enabled })),
@@ -3001,104 +2997,6 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         transactions: { count: transactions, export: "export_data what=transactions (CSV, paged)" },
       });
     }
-  );
-
-  define(
-    "connect_zenmoney",
-    {
-      title: "Connect ZenMoney",
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      description:
-        "Link a ZenMoney account (both zenmoney.app international and zenmoney.ru work; the right backend is auto-detected) for read-only transaction sync. action=paste_token stores the user's personal ZenMoney API token: get it free at zerro.app - log in choosing YOUR ZenMoney version on the login screen, then open zerro.app/token and copy it. action=status shows connection health and the synced accounts list. action=set_account_sync with account + enabled turns syncing of ONE account on or off, for example when the same bank is also connected via connect_bank. action=disconnect removes the link and stored token; already-imported transactions stay. After connecting, run sync_zenmoney.",
-      inputSchema: {
-        action: z.enum(["paste_token", "status", "disconnect", "set_account_sync"]),
-        token: z.string().min(10).optional().describe("ZenMoney API token. Required for action=paste_token."),
-        account: z.string().optional().describe("set_account_sync: account name or id (see action=status)."),
-        enabled: z.boolean().optional().describe("set_account_sync: true = resume syncing this account, false = stop."),
-      },
-    },
-    async ({ action, token, account, enabled }) => {
-      await getUser(userId);
-      const existing = await db.bankConnection.findUnique({
-        where: { userId_provider: { userId, provider: "zenmoney" } },
-      });
-
-      if (action === "status") {
-        if (!existing) return text({ connected: false, hint: "Connect with action=paste_token." });
-        const map = (existing.accountMap ?? {}) as Record<string, { accountId: string; enabled: boolean }>;
-        return text({
-          connected: true,
-          status: existing.status,
-          backend: existing.apiBase.replace("https://api.", ""),
-          last_sync: existing.lastSyncAt?.toISOString() ?? null,
-          last_error: existing.lastError ?? undefined,
-          accounts_synced: Object.values(map).filter((m) => m.enabled).length,
-          accounts: await connectionAccounts(existing),
-          auto_sync: "Healthy connections are synced server-side roughly daily.",
-        });
-      }
-
-      if (action === "set_account_sync") {
-        if (!existing) throw new Error("No ZenMoney connection. Connect with action=paste_token first.");
-        if (!account || enabled === undefined) throw new Error("set_account_sync requires account and enabled.");
-        const name = await setAccountSync(existing, account, enabled);
-        return text({
-          account: name,
-          provider: "zenmoney",
-          enabled,
-          note: enabled
-            ? "Sync resumed. ZenMoney diffs are incremental; a long-disabled account may have a history gap."
-            : "This account is no longer pulled from ZenMoney. Already-imported transactions were kept; remove them with get_transactions + delete_transactions if they duplicate another source.",
-        });
-      }
-
-      if (action === "disconnect") {
-        if (!existing) return text({ connected: false });
-        await db.bankConnection.delete({ where: { id: existing.id } });
-        logEvent("bank_disconnected", userId, { provider: "zenmoney" });
-        return text({ disconnected: true, note: "Token erased. Imported transactions were kept." });
-      }
-
-      if (!token) throw new Error("action=paste_token requires the token parameter.");
-      // Validate before storing AND detect which ZenMoney backend issued the
-      // token (zenmoney.app international vs zenmoney.ru run separate servers).
-      const apiBase = await detectZenHost(token);
-      const tokenEnc = encryptToken(token);
-      await db.bankConnection.upsert({
-        where: { userId_provider: { userId, provider: "zenmoney" } },
-        update: { tokenEnc, apiBase, status: "active", lastError: null, lastFailedAt: null },
-        create: { userId, provider: "zenmoney", tokenEnc, apiBase },
-      });
-      logEvent("bank_connected", userId, { provider: "zenmoney" });
-      return text({
-        connected: true,
-        next: "Run zenmoney action=sync to import accounts and transaction history. Use months_back to limit history, or dry_run for a preview.",
-      });
-    }
-  );
-
-  define(
-    "sync_zenmoney",
-    {
-      title: "Sync ZenMoney",
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      description:
-        "Pull transactions, accounts and balances from the linked ZenMoney account (read-only, incremental after the first run, safe to re-run). First sync imports full history unless months_back is set. dry_run previews transaction changes (account mapping is still saved). Report includes unmapped ZenMoney tags: those rows land in category 'other' for the user to review. If the same real bank account is also connected via connect_bank its transactions WILL duplicate: relay any overlap_warnings from the response to the user and offer to disable one side (action=set_account_sync).",
-      inputSchema: {
-        dry_run: z.boolean().optional().describe("Preview transaction changes without writing them."),
-        months_back: z
-          .number()
-          .int()
-          .positive()
-          .max(240)
-          .optional()
-          .describe("First sync only: import history no older than this many months. Default: everything."),
-      },
-    },
-    pricing(async ({ dry_run, months_back }) => {
-      const report = await syncZenMoney(userId, { dryRun: dry_run, monthsBack: months_back });
-      return text(report);
-    })
   );
 
   // Direct bank sync only for accounts that can use it (bankSyncOffered):
@@ -3289,7 +3187,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         title: "Sync bank",
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
         description:
-          "Pull booked transactions and balances from the connected bank (via connect_bank; read-only, incremental, safe to re-run). First sync imports months_back of history (default 3; banks may return less). Equal-amount same-day debit/credit pairs across the user's own synced accounts are merged into transfers. Categories come from the user's remembered per-merchant fixes first, then MCC; the rest land in 'other'. The server also auto-syncs healthy connections roughly daily; run this only for immediate freshness or right after connecting. If the same real bank account is also connected via ZenMoney its transactions WILL duplicate: relay any overlap_warnings from the response to the user and offer to disable one side (action=set_account_sync).",
+          "Pull booked transactions and balances from the connected bank (via connect_bank; read-only, incremental, safe to re-run). First sync imports months_back of history (default 3; banks may return less). Equal-amount same-day debit/credit pairs across the user's own synced accounts are merged into transfers. Categories come from the user's remembered per-merchant fixes first, then MCC; the rest land in 'other'. The server also auto-syncs healthy connections roughly daily; run this only for immediate freshness or right after connecting. If an account it creates looks like one already pulled from another source, relay the overlap_warnings from the response to the user and offer to disable one side (action=set_account_sync).",
         inputSchema: {
           dry_run: z.boolean().optional().describe("Preview changes without writing them."),
           months_back: z
@@ -3386,7 +3284,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
     {
       title: "Export data",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-      description: `The user's data, for portability (GDPR) or a backup. what=profile: everything except the transactions as one JSON (settings, accounts with balance snapshots, budgets, saved recurring payments, the merchant category rules learned from the user's fixes, bank and ZenMoney links without tokens). what=transactions: all transactions as CSV, oldest first, with the account and the other side of transfers, up to ${EXPORT_PAGE_ROWS} rows per call: when a second text block reports has_more, call again with offset=next_offset and the same filters.`,
+      description: `The user's data, for portability (GDPR) or a backup. what=profile: everything except the transactions as one JSON (settings, accounts with balance snapshots, budgets, saved recurring payments, the merchant category rules learned from the user's fixes, bank links without tokens). what=transactions: all transactions as CSV, oldest first, with the account and the other side of transfers, up to ${EXPORT_PAGE_ROWS} rows per call: when a second text block reports has_more, call again with offset=next_offset and the same filters.`,
       inputSchema: {
         what: z.enum(["profile", "transactions"]),
         from: dateSchema.optional().describe("transactions: from this date."),
@@ -3396,27 +3294,6 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
       },
     },
     async ({ what, ...rest }, extra) => delegate(what === "profile" ? "export_profile" : "export_transactions", what === "profile" ? {} : rest, extra)
-  );
-
-  define(
-    "zenmoney",
-    {
-      title: "ZenMoney sync",
-      // destructive: a sync deletes rows removed in ZenMoney, disconnect drops the link
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      description:
-        "Read-only sync with a ZenMoney account (zenmoney.app international and zenmoney.ru both work; the backend is detected). action=paste_token stores the user's personal ZenMoney API token: free at zerro.app (log in choosing YOUR ZenMoney version, then open zerro.app/token and copy it). action=sync pulls transactions, accounts and balances (incremental, safe to re-run; the first sync takes the full history unless months_back is set; dry_run previews; unmapped ZenMoney tags land in 'other' for the user to review). action=status: connection health and synced accounts. action=set_account_sync with account + enabled turns ONE account on or off, e.g. when the same bank also syncs from another source (relay any overlap_warnings). action=disconnect removes the link and token; imported rows stay.",
-      inputSchema: {
-        action: z.enum(["paste_token", "sync", "status", "set_account_sync", "disconnect"]),
-        token: z.string().min(10).optional().describe("paste_token: the ZenMoney API token."),
-        account: z.string().optional().describe("set_account_sync: account name or id (see action=status)."),
-        enabled: z.boolean().optional().describe("set_account_sync: true = resume syncing this account, false = stop."),
-        dry_run: z.boolean().optional().describe("sync: preview transaction changes without writing them."),
-        months_back: z.number().int().positive().max(240).optional().describe("sync, first run only: import history no older than this many months."),
-      },
-    },
-    async ({ action, dry_run, months_back, ...rest }, extra) =>
-      action === "sync" ? delegate("sync_zenmoney", { dry_run, months_back }, extra) : delegate("connect_zenmoney", { action, ...rest }, extra)
   );
 
   // Direct bank sync only for accounts that can use it (bankSyncOffered).
@@ -3429,7 +3306,7 @@ export function registerFinanceTools(server: McpServer, userId: string, options:
         // disconnect revokes the consent and drops the link.
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
         description:
-          "Read-only sync with a real bank via open banking (Enable Banking, EU/UK/EEA). If the user's country or bank is not listed, stop and import a statement instead (import_transactions). Flow: action=list_banks with the country (and optional search) for the exact bank name; action=start with bank_name + country returns an authorize_url the user opens and approves at the bank; when they are done, action=sync (first sync takes months_back of history, default 3; later ones are incremental; the server also syncs healthy connections daily). action=status: health, consent expiry, synced accounts. action=set_account_sync with account + enabled turns ONE account on or off (relay any overlap_warnings: the same bank via ZenMoney duplicates). action=disconnect revokes the session; imported rows stay. One bank connection at a time. To renew its consent (ending soon or ended), run action=start with the same bank_name and country: never disconnect first (that drops the link and its per-account settings).",
+          "Read-only sync with a real bank via open banking (Enable Banking, EU/UK/EEA). If the user's country or bank is not listed, stop and import a statement instead (import_transactions). Flow: action=list_banks with the country (and optional search) for the exact bank name; action=start with bank_name + country returns an authorize_url the user opens and approves at the bank; when they are done, action=sync (first sync takes months_back of history, default 3; later ones are incremental; the server also syncs healthy connections daily). action=status: health, consent expiry, synced accounts. action=set_account_sync with account + enabled turns ONE account on or off (relay any overlap_warnings: one real account from two sources duplicates). action=disconnect revokes the session; imported rows stay. One bank connection at a time. To renew its consent (ending soon or ended), run action=start with the same bank_name and country: never disconnect first (that drops the link and its per-account settings).",
         inputSchema: {
           action: z.enum(["list_banks", "start", "sync", "status", "set_account_sync", "disconnect"]),
           country: z.string().length(2).optional().describe("2-letter country code (FI, DE, FR, ...). Required for list_banks and start."),

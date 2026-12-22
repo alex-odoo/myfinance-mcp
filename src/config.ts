@@ -55,8 +55,6 @@ export const config = {
   // Signup notifications via Telegram (off unless token + chat are set).
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN ?? "",
   telegramChatId: process.env.TELEGRAM_CHAT_ID ?? "",
-  // ZenMoney connector. Base override lets e2e point at a local stub.
-  zenmoneyApiBase: (process.env.ZENMONEY_API_BASE ?? "https://api.zenmoney.ru").replace(/\/$/, ""),
   // 64 hex chars (32 bytes). Provider tokens are useless in a DB dump without it.
   // Generate: openssl rand -hex 32. Connector tools refuse to store tokens when unset.
   tokenEncKey: process.env.TOKEN_ENC_KEY ?? "",
@@ -69,7 +67,7 @@ export const config = {
   // Direct bank sync (Enable Banking) is offered only to these addresses
   // (comma-separated) and to accounts that already hold a bank connection:
   // the provider app is in a restricted tier, and new users who started there
-  // met a dead end. ZenMoney and statement import stay open to everyone.
+  // met a dead end. Statement import stays open to everyone.
   bankSyncEmails: (process.env.BANK_SYNC_EMAILS ?? "")
     .split(",")
     .map((email) => email.trim().toLowerCase())

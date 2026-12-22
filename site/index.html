@@ -81,7 +81,7 @@
     { "@type": "Question", "name": "Do I need a Google account?", "acceptedAnswer": { "@type": "Answer", "text": "No. When you connect, sign in with Google or with a one-time code sent to any email address; the first sign-in creates your account." } },
     { "@type": "Question", "name": "Is it free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, free while in beta. No ads, no card." } },
     { "@type": "Question", "name": "Is my data private?", "acceptedAnswer": { "@type": "Answer", "text": "Your data is linked to your account and only you can access it. EU hosting, no third-party sharing, no amounts in logs, sign-in tokens stored only as a one-way hash, and you can export (transactions as CSV, the rest of your profile as one file) or delete everything at any time." } },
-    { "@type": "Question", "name": "Can it read my bank account?", "acceptedAnswer": { "@type": "Answer", "text": "It does not need to: it works with any bank through statement import. Export a CSV or PDF, or take a screenshot in your banking app, and drop it in the chat. Your AI reads it, the server imports every row, skips duplicates and checks the total against the statement. ZenMoney users can link ZenMoney for a read-only sync. Direct EU and UK bank sync through licensed open banking is a closed beta, by invitation only." } },
+    { "@type": "Question", "name": "Can it read my bank account?", "acceptedAnswer": { "@type": "Answer", "text": "It does not need to: it works with any bank through statement import. Export a CSV or PDF, or take a screenshot in your banking app, and drop it in the chat. Your AI reads it, the server imports every row, skips duplicates and checks the total against the statement. Direct EU and UK bank sync through licensed open banking is a closed beta, by invitation only." } },
     { "@type": "Question", "name": "What about duplicates when I import a statement?", "acceptedAnswer": { "@type": "Answer", "text": "The importer detects rows you already logged by hand and merges them instead of duplicating, and re-importing the same statement is safe: already-imported rows are skipped and reported." } },
     { "@type": "Question", "name": "Can I split personal and business?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Accounts and individual transactions carry a personal/business tag; every report can be filtered by it, and the CSV export includes it for your accountant." } },
     { "@type": "Question", "name": "Can I self-host it?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. MIT-licensed, runs from a Dockerfile with your own Postgres (Supabase works). The GitHub repository includes a self-hosting guide." } }
@@ -219,7 +219,6 @@
       <div class="feat"><span class="fi num">no doubles</span><h3>Duplicates skipped, your edits kept</h3><p>Rows you already logged by hand are merged, not doubled, and keep your category. Dropping the same statement twice is safe: already-imported rows are skipped and reported.</p></div>
       <div class="feat"><span class="fi num">reconciled</span><h3>Checked against the statement</h3><p>Every import ends with a total computed in SQL and compared with the one printed on the statement, so a misread row shows up now, not months later.</p></div>
     </div>
-    <p class="soften">On ZenMoney (popular in Ukraine, Russia, Kazakhstan and Belarus)? Paste your free ZenMoney API token in the chat once and your accounts and transactions sync in, read-only, with your edits kept.</p>
   </div>
 </section>
 
@@ -469,7 +468,7 @@ codex mcp login myfinance</pre>
       </details>
       <details>
         <summary>Can it read my bank account?</summary>
-        <p class="fa">It does not need to: it works with any bank through statement import. Export a CSV or PDF, or take a screenshot in your banking app, and drop it in the chat. Your AI reads it, the server imports every row, skips duplicates and checks the total against the statement. ZenMoney users can link ZenMoney for a read-only sync. Direct EU and UK bank sync through licensed open banking is a closed beta, by invitation only.</p>
+        <p class="fa">It does not need to: it works with any bank through statement import. Export a CSV or PDF, or take a screenshot in your banking app, and drop it in the chat. Your AI reads it, the server imports every row, skips duplicates and checks the total against the statement. Direct EU and UK bank sync through licensed open banking is a closed beta, by invitation only.</p>
       </details>
       <details>
         <summary>What about duplicates when I import a statement?</summary>

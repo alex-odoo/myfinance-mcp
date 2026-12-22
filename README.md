@@ -34,7 +34,7 @@ On first connect you sign in with Google or with a one-time code sent to your em
 - **No app, no forms, no spreadsheet.** "Spent 24.50 eur on groceries at Lidl" is the whole workflow.
 - **Every number is computed in SQL.** The server owns the data and the math; the AI reads the results, it never guesses arithmetic.
 - **150+ currencies.** Transactions keep their original currency (ECB and National Bank of Ukraine rates, plus a public daily snapshot for every other ISO currency from March 2024); the FX rate to your base currency is frozen at transaction date, so history never rewrites itself.
-- **Any bank, by statement.** Drop a CSV/PDF export or a screenshot from your banking app; hundreds of rows import in one call with idempotent deduplication, hand-logged twins merged, totals reconciled. ZenMoney users can sync read-only instead.
+- **Any bank, by statement.** Drop a CSV/PDF export or a screenshot from your banking app; hundreds of rows import in one call with idempotent deduplication, hand-logged twins merged, totals reconciled.
 - **Personal vs business.** Entity tag on accounts and transactions, filterable everywhere, included in CSV export for your accountant.
 - **Dashboards in the chat.** Budgets, trends, summaries and accounts render as interactive panels (MCP Apps) right in the conversation.
 
@@ -69,11 +69,10 @@ On first connect you sign in with Google or with a one-time code sent to your em
 | `get_settings`        | Signed-in account, base currency, timezone, email summary choice, server version                   |
 | `update_settings`     | Change base currency, timezone or the email summary                                                |
 | `export_data`         | `profile`: everything but the transactions as JSON; `transactions`: CSV, 2000 rows per page        |
-| `zenmoney`            | ZenMoney (international and .ru backends auto-detected): paste_token, sync, status, per-account toggle, disconnect; read-only, incremental, keeps manual edits |
 | `bank`                | _Closed beta, invited accounts only._ Open banking (Enable Banking, EU/UK): list_banks, start consent, sync, status, per-account toggle, disconnect; healthy connections also auto-sync daily |
 | `delete_all_data`     | Permanently delete the user profile and ALL data (GDPR erasure)                                    |
 
-Tools merged in 0.18.0 (`ping`, `get_trends`, `delete_transaction`, `create_account`, `update_account`, `delete_account`, `merge_accounts`, `log_balance`, `export_profile`, `export_transactions`, `connect_zenmoney`, `sync_zenmoney`, `connect_bank`, `sync_bank`) are no longer listed but still answer under their old names, so a client that kept an older tool list keeps working.
+Tools merged in 0.18.0 (`ping`, `get_trends`, `delete_transaction`, `create_account`, `update_account`, `delete_account`, `merge_accounts`, `log_balance`, `export_profile`, `export_transactions`, `connect_bank`, `sync_bank`) are no longer listed but still answer under their old names, so a client that kept an older tool list keeps working.
 
 ## MCP Apps
 
@@ -84,8 +83,8 @@ Three tools return an interactive dashboard (`ui://myfinancemcp/dashboard`) rend
 - Receipt photos are parsed by YOUR AI client; images never reach this server.
 - Amounts, merchants and notes are never written to server logs (blind logs); usage events keep tool names, timings, error classes and coded argument values, keyed to the account and deleted with it.
 - OAuth 2.1 with PKCE, rotating refresh tokens (`offline_access` advertised), rate-limited sign-in.
-- All 21 tools carry MCP annotations (read-only and destructive ops flagged, connector tools marked open-world), so clients can gate confirmations correctly.
-- Bank access is strictly read-only: ZenMoney via the user's own API token, and, in the closed beta, open banking consent via Enable Banking (the bank authenticates the user; we never see credentials). Session ids and tokens are stored AES-256-GCM encrypted.
+- All 20 tools carry MCP annotations (read-only and destructive ops flagged, connector tools marked open-world), so clients can gate confirmations correctly.
+- Bank access is strictly read-only: in the closed beta, open banking consent via Enable Banking (the bank authenticates the user; we never see credentials). Session ids and tokens are stored AES-256-GCM encrypted.
 - CSV export and instant full deletion are tools, not support tickets.
 - Hosted instance: EU data residency (Supabase, eu-central-1), TLS to the database with a pinned CA. Every query is scoped to your account by the server; the database's own API is closed to everyone (row-level security, deny-all).
 - 401 automated end-to-end checks (full OAuth flow for public and confidential clients incl. browser binding and audience checks, every tool, import dedup semantics, GDPR deletion) run as a hard deploy gate; CI runs lint and typecheck on every push.
@@ -131,7 +130,7 @@ Database TLS: Supabase hosts are verified against Supabase's root CA automatical
 | `FROM_EMAIL`                  | _(optional)_ Verified sender; with `RESEND_API_KEY` it turns on email sign-in |
 | `TELEGRAM_BOT_TOKEN`          | _(optional)_ Telegram bot for new-signup notifications             |
 | `TELEGRAM_CHAT_ID`            | _(optional)_ Chat that receives them                               |
-| `TOKEN_ENC_KEY`               | Required for ZenMoney and bank connections: 64 hex chars (`openssl rand -hex 32`), encrypts stored provider tokens |
+| `TOKEN_ENC_KEY`               | Required for bank connections: 64 hex chars (`openssl rand -hex 32`), encrypts stored provider tokens |
 | `EB_APP_ID`                   | _(optional)_ Enable Banking application id; bank connections stay off until it and the key are set |
 | `EB_PRIVATE_KEY_B64`          | _(optional)_ Base64 of the Enable Banking application's private key PEM |
 | `EB_API_ORIGIN`               | _(optional)_ Enable Banking API origin, default `https://api.enablebanking.com` |
@@ -167,7 +166,7 @@ bun run e2e            # end-to-end suite (spawns its own server; WRITES to the 
 bun run lint
 ```
 
-The e2e suite (359 checks) covers the full OAuth flow (discovery, dynamic registration, client ID metadata documents, PKCE, refresh rotation, revocation; public and confidential clients), every tool, statement-import dedup semantics, ZenMoney sync against a stubbed Diff API, and GDPR deletion.
+The e2e suite (359 checks) covers the full OAuth flow (discovery, dynamic registration, client ID metadata documents, PKCE, refresh rotation, revocation; public and confidential clients), every tool, statement-import dedup semantics, and GDPR deletion.
 
 ## API Endpoints
 

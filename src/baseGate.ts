@@ -1,7 +1,6 @@
 /**
  * Per-user gate between base-currency switches and everything that prices
- * amounts in the base currency (logs, imports, edits, bank and ZenMoney
- * syncs). Writers share it; a switch takes it alone: it waits for the
+ * amounts in the base currency (logs, imports, edits, bank syncs). Writers share it; a switch takes it alone: it waits for the
  * running writers and holds new ones until it has committed, so no row is
  * ever priced in the old base after the switch (a sync that loaded the old
  * base used to keep writing it for minutes).

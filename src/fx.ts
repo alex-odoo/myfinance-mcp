@@ -297,8 +297,8 @@ async function prefetchFallback(days: string[], currencies: string[]): Promise<v
 
 /**
  * Caches, before a batch of rows is priced, the rates of their days with ONE
- * request per source instead of one per day: a first ZenMoney sync of
- * 2010-2020 history asked for 1,260 days one by one, and one failed request
+ * request per source instead of one per day: a first sync of 2010-2020
+ * history (the former ZenMoney sync) asked for 1,260 days one by one, and one failed request
  * stopped it (2026-11-11). ECB (frankfurter) and NBU (UAH) publish ranges;
  * other currencies come from the fallback's day files, a few at a time. Each
  * source gets only the days of rows that need it; rows already in `base` need

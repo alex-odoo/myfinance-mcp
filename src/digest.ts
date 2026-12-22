@@ -223,14 +223,15 @@ export async function buildDigest(
   }
 
   // People who import statements by hand get a nudge when the last import is
-  // old. Rows pulled by a bank or ZenMoney sync carry their provider prefix,
-  // and a live connection needs no reminder.
+  // old. Rows pulled by a bank sync carry its prefix, and a live connection
+  // needs no reminder. Rows of the former ZenMoney sync count as imports: that
+  // link is gone, so its user imports by hand now.
   const [lastImport, liveConnections] = await Promise.all([
     db.transaction.findFirst({
       where: {
         userId: user.id,
         source: "bank",
-        NOT: [{ externalId: { startsWith: "eb:" } }, { externalId: { startsWith: "zenmoney:" } }],
+        NOT: [{ externalId: { startsWith: "eb:" } }],
       },
       orderBy: { createdAt: "desc" },
       select: { createdAt: true },

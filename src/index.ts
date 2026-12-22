@@ -18,7 +18,7 @@ import { instrumentTransport, pruneOldEvents } from "./telemetry";
 import { ebCreateSession, ebDeleteSession } from "./enablebanking/client";
 import { stripAttempt } from "./enablebanking/sync";
 import { runAutoSync } from "./autosync";
-import { decryptToken, encryptToken } from "./zenmoney/crypto";
+import { decryptToken, encryptToken } from "./tokenCrypto";
 import { GOOGLE_CALLBACK_PATH } from "./oauth/google";
 import { adminGoogleCallback, adminRouter } from "./admin/router";
 import { readCookie, sha256 } from "./httpUtil";
@@ -52,6 +52,7 @@ const settled = await markSettledCurrencies();
 if (settled) console.log(`[users] marked ${settled} account(s) as having chosen their base currency`);
 await pruneOldEvents();
 setInterval(() => void pruneOldEvents(), 24 * 60 * 60 * 1000);
+await retireZenMoney();
 
 const store = new OAuthStore();
 const provider = new FinanceOAuthProvider(store);
@@ -405,7 +406,7 @@ async function computeStats(): Promise<StatsBody> {
   // "Files processed" = statement files + receipt photos. LLM clients chunk
   // one statement into several import calls, so raw call counts overstate
   // files ~7x; calls from the same user within 10 minutes are one file.
-  // Bank and ZenMoney syncs log the same event type with a provider: they
+  // Bank syncs log the same event type with a provider: they
   // are no file anyone uploaded, and the daily auto-sync inflated the count.
   const FILE_GAP_MS = 10 * 60 * 1000;
   const lastCall = new Map<string, number>();
@@ -624,7 +625,7 @@ app.post(`${BANK_PATH}/confirm`, express.urlencoded({ extended: false }), async 
   try {
     bankCode = decryptToken(meta.pendingCode!);
   } catch {
-    // A rotated TOKEN_ENC_KEY or a damaged row; its own text names ZenMoney.
+    // A rotated TOKEN_ENC_KEY or a damaged row; its own text names another tool.
     await endAttempt("The bank authorization could not be read back. Reconnect from your AI chat.");
     return fail(502, "Connection failed", "Could not finish the bank connection. Retry from your AI chat.");
   }
@@ -765,3 +766,17 @@ async function shutdown(signal: string): Promise<void> {
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
+
+/**
+ * 0.22.0: the ZenMoney sync is gone. Its links go with their stored tokens;
+ * the accounts it made become ordinary accounts (no longer "live", so they
+ * merge like any other); every record it imported stays the user's. Runs at
+ * each start and does nothing once done.
+ */
+async function retireZenMoney(): Promise<void> {
+  const links = await db.bankConnection.deleteMany({ where: { provider: "zenmoney" } });
+  const accounts = await db.account.updateMany({ where: { provider: "zenmoney" }, data: { provider: null, externalId: null } });
+  if (links.count || accounts.count) {
+    console.log(`[zenmoney] retired: ${links.count} link(s) and their tokens deleted, ${accounts.count} account(s) made ordinary`);
+  }
+}

@@ -374,7 +374,7 @@ export async function recurringOverview(
       next_date: rollForward(iso(r.nextDate), cadence, r.anchorDay, today),
       category: r.categoryKey,
       ...(r.account ? { account: r.account.name } : {}),
-      // A bank or ZenMoney link stops the scheduler (the sync brings the charge).
+      // A bank link stops the scheduler (the sync brings the charge).
       auto_log: r.autoLog && links === 0,
       monthly_base: monthly,
     });
@@ -436,7 +436,7 @@ export async function foundAfterImport(user: { id: string; baseCurrency: string;
  * in one transaction: a concurrent or later tick finds the date moved and
  * writes nothing. A charge already in the books (by hand or imported within
  * 3 days, same amount) only moves the date, and so does a user who has since
- * connected a bank or ZenMoney sync (the sync brings the charge). A date the
+ * connected a bank sync (the sync brings the charge). A date the
  * FX sources cannot price stays due and is retried. onlyUserId scopes a test.
  */
 export async function runRecurring(now = new Date(), onlyUserId?: string) {

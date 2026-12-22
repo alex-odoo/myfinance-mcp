@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { config } from "../config";
+import { config } from "./config";
 
 // AES-256-GCM for provider tokens at rest. Format: base64(iv).base64(ct).base64(tag)
 
@@ -23,9 +23,9 @@ const TAG_BYTES = 16;
 
 export function decryptToken(enc: string): string {
   const [iv, ct, tag] = enc.split(".");
-  if (!iv || !ct || !tag) throw new Error("Stored token is malformed. Reconnect with zenmoney action=paste_token.");
+  if (!iv || !ct || !tag) throw new Error("Stored token is malformed. Reconnect the bank with bank action=start.");
   const tagBuf = Buffer.from(tag, "base64");
-  if (tagBuf.length !== TAG_BYTES) throw new Error("Stored token is malformed. Reconnect with zenmoney action=paste_token.");
+  if (tagBuf.length !== TAG_BYTES) throw new Error("Stored token is malformed. Reconnect the bank with bank action=start.");
   const decipher = createDecipheriv("aes-256-gcm", key(), Buffer.from(iv, "base64"), { authTagLength: TAG_BYTES });
   decipher.setAuthTag(tagBuf);
   return Buffer.concat([decipher.update(Buffer.from(ct, "base64")), decipher.final()]).toString("utf8");

@@ -1,7 +1,7 @@
 {
   "serverInfo": {
     "name": "myfinancemcp",
-    "version": "0.21.2"
+    "version": "0.22.0"
   },
   "authentication": {
     "required": true,
@@ -214,7 +214,7 @@
     {
       "name": "log_transfer",
       "title": "Log transfer",
-      "description": "Move money between OWN accounts: card to brokerage, cash withdrawal, currency exchange. Never counted as spending or income.",
+      "description": "Record a transfer the user made between their OWN accounts: card to brokerage, cash withdrawal, currency exchange. It only records it; no money moves. Never counted as spending or income.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -908,7 +908,7 @@
     {
       "name": "set_recurring",
       "title": "Save a recurring payment",
-      "description": "Save, change or remove a payment the user expects again (a subscription, rent, a bill). Saved ones show in get_recurring and in the email summary's 'Coming up'. With auto_log=true the expense is written on each date automatically: only for a fixed amount charged in this currency, and only for users who log by hand (refused while a bank or ZenMoney sync is connected: the sync brings the charge). A statement import merges an auto-logged row with the bank's row of the same amount within two days. Saving again under the same name changes it; remove=true deletes it (expenses already logged stay).",
+      "description": "Save, change or remove a payment the user expects again (a subscription, rent, a bill). Saved ones show in get_recurring and in the email summary's 'Coming up'. With auto_log=true the expense is written on each date automatically: only for a fixed amount charged in this currency, and only for users who log by hand (refused while a bank sync is connected: the sync brings the charge). A statement import merges an auto-logged row with the bank's row of the same amount within two days. Saving again under the same name changes it; remove=true deletes it (expenses already logged stay).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1193,7 +1193,7 @@
     {
       "name": "export_data",
       "title": "Export data",
-      "description": "The user's data, for portability (GDPR) or a backup. what=profile: everything except the transactions as one JSON (settings, accounts with balance snapshots, budgets, saved recurring payments, the merchant category rules learned from the user's fixes, bank and ZenMoney links without tokens). what=transactions: all transactions as CSV, oldest first, with the account and the other side of transfers, up to 2000 rows per call: when a second text block reports has_more, call again with offset=next_offset and the same filters.",
+      "description": "The user's data, for portability (GDPR) or a backup. what=profile: everything except the transactions as one JSON (settings, accounts with balance snapshots, budgets, saved recurring payments, the merchant category rules learned from the user's fixes, bank links without tokens). what=transactions: all transactions as CSV, oldest first, with the account and the other side of transfers, up to 2000 rows per call: when a second text block reports has_more, call again with offset=next_offset and the same filters.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1242,64 +1242,9 @@
       }
     },
     {
-      "name": "zenmoney",
-      "title": "ZenMoney sync",
-      "description": "Read-only sync with a ZenMoney account (zenmoney.app international and zenmoney.ru both work; the backend is detected). action=paste_token stores the user's personal ZenMoney API token: free at zerro.app (log in choosing YOUR ZenMoney version, then open zerro.app/token and copy it). action=sync pulls transactions, accounts and balances (incremental, safe to re-run; the first sync takes the full history unless months_back is set; dry_run previews; unmapped ZenMoney tags land in 'other' for the user to review). action=status: connection health and synced accounts. action=set_account_sync with account + enabled turns ONE account on or off, e.g. when the same bank also syncs from another source (relay any overlap_warnings). action=disconnect removes the link and token; imported rows stay.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "paste_token",
-              "sync",
-              "status",
-              "set_account_sync",
-              "disconnect"
-            ]
-          },
-          "token": {
-            "type": "string",
-            "minLength": 10,
-            "description": "paste_token: the ZenMoney API token."
-          },
-          "account": {
-            "type": "string",
-            "description": "set_account_sync: account name or id (see action=status)."
-          },
-          "enabled": {
-            "type": "boolean",
-            "description": "set_account_sync: true = resume syncing this account, false = stop."
-          },
-          "dry_run": {
-            "type": "boolean",
-            "description": "sync: preview transaction changes without writing them."
-          },
-          "months_back": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 240,
-            "description": "sync, first run only: import history no older than this many months."
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "additionalProperties": false,
-        "$schema": "http://json-schema.org/draft-07/schema#"
-      },
-      "annotations": {
-        "title": "ZenMoney sync",
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": true,
-        "openWorldHint": true
-      }
-    },
-    {
       "name": "bank",
       "title": "Bank sync",
-      "description": "Read-only sync with a real bank via open banking (Enable Banking, EU/UK/EEA). If the user's country or bank is not listed, stop and import a statement instead (import_transactions). Flow: action=list_banks with the country (and optional search) for the exact bank name; action=start with bank_name + country returns an authorize_url the user opens and approves at the bank; when they are done, action=sync (first sync takes months_back of history, default 3; later ones are incremental; the server also syncs healthy connections daily). action=status: health, consent expiry, synced accounts. action=set_account_sync with account + enabled turns ONE account on or off (relay any overlap_warnings: the same bank via ZenMoney duplicates). action=disconnect revokes the session; imported rows stay. One bank connection at a time. To renew its consent (ending soon or ended), run action=start with the same bank_name and country: never disconnect first (that drops the link and its per-account settings).",
+      "description": "Read-only sync with a real bank via open banking (Enable Banking, EU/UK/EEA). If the user's country or bank is not listed, stop and import a statement instead (import_transactions). Flow: action=list_banks with the country (and optional search) for the exact bank name; action=start with bank_name + country returns an authorize_url the user opens and approves at the bank; when they are done, action=sync (first sync takes months_back of history, default 3; later ones are incremental; the server also syncs healthy connections daily). action=status: health, consent expiry, synced accounts. action=set_account_sync with account + enabled turns ONE account on or off (relay any overlap_warnings: one real account from two sources duplicates). action=disconnect revokes the session; imported rows stay. One bank connection at a time. To renew its consent (ending soon or ended), run action=start with the same bank_name and country: never disconnect first (that drops the link and its per-account settings).",
       "inputSchema": {
         "type": "object",
         "properties": {

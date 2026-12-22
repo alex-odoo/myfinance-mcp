@@ -48,7 +48,7 @@ const day = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
 const metaOf = (c: Pick<BankConnection, "meta">) => (c.meta ?? {}) as EbConnectionMeta;
 
 function sourceName(c: Pick<BankConnection, "provider" | "meta">): string {
-  return c.provider === "zenmoney" ? "ZenMoney" : (metaOf(c).aspsp?.name ?? "the bank");
+  return metaOf(c).aspsp?.name ?? "the bank";
 }
 
 /**
@@ -75,10 +75,7 @@ function startArgs(c: Pick<BankConnection, "meta">): string {
     : "bank action=start for the user's bank (bank action=list_banks gives its exact name)";
 }
 
-function reconnectAction(c: Pick<BankConnection, "provider" | "meta">): string {
-  if (c.provider === "zenmoney") {
-    return "Offer to reconnect: the user gets a fresh token at zerro.app/token and you store it with zenmoney action=paste_token.";
-  }
+function reconnectAction(c: Pick<BankConnection, "meta">): string {
   return `Offer to reconnect: ${startArgs(c)}; the user approves in their bank's app, and the next sync fills the gap.`;
 }
 

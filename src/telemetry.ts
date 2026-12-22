@@ -28,7 +28,7 @@ const SAFE_ARG_VALUES = new Map<string, (v: unknown) => boolean>([
   ["currency", isStr(/^[A-Za-z]{3}$/)],
   ["type", oneOf(["expense", "income", "transfer", ...ACCOUNT_TYPES])],
   ["group_by", oneOf(["category", "merchant", "month", "week"])],
-  // Tool modes (connect_bank, connect_zenmoney, ...): a short snake_case word.
+  // Tool modes (connect_bank, sync_bank, ...): a short snake_case word.
   ["action", isStr(/^[a-z_]{2,24}$/)],
   ["country", isStr(/^[A-Za-z]{2}$/)],
   ["compare", oneOf(["previous"])],
@@ -51,8 +51,8 @@ const ERROR_CLASSES: Array<[RegExp, string]> = [
   [/^Account ".*" not found|is not part of this connection/, "account_not_found"],
   [/rate.?limit|\b429\b/i, "rate_limited"],
   [/application credentials/, "server_auth"], // our own Enable Banking key, not the user's consent
-  [/rejected the token|access was rejected|consent .*expired|reconnect with connect_|reconnect with (bank|zenmoney) action|token is malformed/i, "auth"],
-  [/No (bank|ZenMoney) connection|is not connected|No bank is connected|not finished|not configured|not enabled/i, "not_connected"],
+  [/rejected the token|access was rejected|consent .*expired|reconnect with connect_|reconnect with bank action|token is malformed/i, "auth"],
+  [/No bank connection|is not connected|No bank is connected|not finished|not configured|not enabled/i, "not_connected"],
   [/not found/i, "not_found"],
   [/already (exists|connected|taken)|Unique constraint|still has/i, "conflict"],
   [/unreachable|try again later|timed? ?out|Enable Banking rejected/i, "upstream"],
