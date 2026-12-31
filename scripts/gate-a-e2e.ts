@@ -515,13 +515,17 @@ async function main(): Promise<void> {
       body: new URLSearchParams({ request_id: requestId, email: EMAIL, password }),
       redirect: "manual",
     });
-  const register = async (clientName: string, authMethod: "none" | "client_secret_post") => {
+  const register = async (
+    clientName: string,
+    authMethod: "none" | "client_secret_post",
+    { redirects = [REDIRECT_URI], ip }: { redirects?: string[]; ip?: string } = {}
+  ) => {
     const res = await fetch(asMeta.registration_endpoint, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(ip ? { "x-forwarded-for": ip } : {}) },
       body: JSON.stringify({
         client_name: clientName,
-        redirect_uris: [REDIRECT_URI],
+        redirect_uris: redirects,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: authMethod,
@@ -529,7 +533,7 @@ async function main(): Promise<void> {
     });
     const json: any = await res.json();
     if (json.client_id) createdClients.push(json.client_id);
-    return { status: res.status, json };
+    return { status: res.status, json, retryAfter: res.headers.get("retry-after") };
   };
 
   // 2. Dynamic client registration
@@ -542,6 +546,99 @@ async function main(): Promise<void> {
     bigNameStatus === 400 && bigName.error === "invalid_client_metadata",
     JSON.stringify({ status: bigNameStatus, error: bigName.error })
   );
+  const { status: bigStatus, json: big } = await register("Gate A e2e big", "none", {
+    redirects: Array.from({ length: 10 }, (_, i) => `https://client.example/${i}/${"x".repeat(1900)}`),
+  });
+  ok(
+    "registration of 19 KB in fields that each fit -> 400",
+    bigStatus === 400 && big.error === "invalid_client_metadata",
+    JSON.stringify({ status: bigStatus, error: big.error })
+  );
+
+  // Where a registered client may have its codes sent: https, or http on the
+  // user's own device
+  for (const uri of [
+    "file:///etc/passwd",
+    "http://203.0.113.7:30050/cb",
+    "http://client.example/cb",
+    "someapp://cb",
+    "http://localhost.client.example/cb",
+    "http://localhost@client.example/cb",
+    "https://client.example/cb#fragment",
+  ]) {
+    const { status, json } = await register("Gate A e2e redirect", "none", { redirects: [uri] });
+    ok(`registration for ${uri} -> 400`, status === 400 && json.error === "invalid_redirect_uri", JSON.stringify({ status, json }));
+  }
+  for (const uri of ["https://claude.ai/api/mcp/auth_callback", "http://localhost:3118/callback", "http://127.0.0.1:53682/callback"]) {
+    const { status, json } = await register("Gate A e2e redirect", "none", { redirects: [uri] });
+    ok(`registration for ${uri} -> 201`, status === 201 && json.redirect_uris?.join() === uri, JSON.stringify({ status, json }));
+  }
+  const authorizePage = (clientId: string, redirectUri: string) => {
+    const url = new URL(asMeta.authorization_endpoint);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("code_challenge", b64url(randomBytes(32)));
+    url.searchParams.set("code_challenge_method", "S256");
+    return fetch(url, { redirect: "manual" });
+  };
+  // Cursor registers these three at once: the two that fit are kept and work
+  const cursorOwn = "cursor://anysphere.cursor-mcp/oauth/callback";
+  const cursorKept = ["https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"];
+  const { status: cursorStatus, json: cursor } = await register("Cursor", "none", { redirects: [cursorKept[0]!, cursorOwn, cursorKept[1]!] });
+  ok(
+    "a scheme of an app's own is left out, the addresses next to it stay",
+    cursorStatus === 201 && cursor.redirect_uris?.join() === cursorKept.join(),
+    JSON.stringify({ cursorStatus, cursor })
+  );
+  for (const uri of cursorKept) {
+    const page = await authorizePage(cursor.client_id, uri);
+    ok(`sign-in page for ${uri}`, page.status === 200 && (await page.text()).includes('name="request_id"'), String(page.status));
+  }
+  const left = await authorizePage(cursor.client_id, cursorOwn);
+  ok("no sign-in page for the address that was left out", left.status === 400 && !left.headers.get("location"), String(left.status));
+
+  // A registration is a row anyone can add: a day's share for one address, a
+  // day's total for all. Spawn mode only: 50 rows.
+  if (!externalBase) {
+    const { REGISTRATIONS_PER_ADDRESS_PER_DAY, REGISTRATIONS_PER_DAY } = await import("../src/oauth/limits");
+    const share = await Promise.all(
+      Array.from({ length: REGISTRATIONS_PER_ADDRESS_PER_DAY }, () => register("Gate A e2e share", "none", { ip: "10.66.0.1" }))
+    );
+    ok("one address registers its day's share", share.every((r) => r.status === 201));
+    const over = await register("Gate A e2e share", "none", { ip: "10.66.0.1" });
+    ok(
+      "one more -> 429 with Retry-After",
+      over.status === 429 && over.json.error === "too_many_requests" && Number(over.retryAfter) > 0,
+      JSON.stringify(over)
+    );
+    ok("another address still registers", (await register("Gate A e2e share", "none", { ip: "10.66.0.2" })).status === 201);
+
+    // The total, on a provider of its own with a store that only counts
+    const { FinanceOAuthProvider } = await import("../src/oauth/provider");
+    let stored = 0;
+    const counting = { saveClient: async () => void (stored += 1) } as unknown as ConstructorParameters<typeof FinanceOAuthProvider>[0];
+    const registerClient = new FinanceOAuthProvider(counting).clientsStore.registerClient!;
+    const metadata = { redirect_uris: ["https://client.example/cb"] } as Parameters<typeof registerClient>[0];
+    for (let i = 0; i < REGISTRATIONS_PER_DAY; i++) await registerClient(metadata);
+    const refused = await Promise.resolve(registerClient(metadata)).then(
+      () => "stored",
+      (e: unknown) => (e as { errorCode?: string }).errorCode ?? String(e)
+    );
+    ok("the day's total ends registration", refused === "too_many_requests" && stored === REGISTRATIONS_PER_DAY, `${refused}, ${stored} stored`);
+
+    // A row from before the rule keeps its address but gets no sign-in page
+    const { db: rdb } = await import("../src/db");
+    const old = { client_id: `e2e-old-${b64url(randomBytes(8))}`, client_name: "Claude", redirect_uris: ["http://203.0.113.7:30050/cb"], token_endpoint_auth_method: "none" };
+    createdClients.push(old.client_id);
+    await rdb.oauthClient.create({ data: { clientId: old.client_id, data: old } });
+    const oldPage = await authorizePage(old.client_id, old.redirect_uris[0]!);
+    ok(
+      "a registration from before the rule -> 400 page, no redirect",
+      oldPage.status === 400 && !oldPage.headers.get("location") && (await oldPage.text()).includes("registration is invalid"),
+      String(oldPage.status)
+    );
+  }
 
   // 2b. Confidential client, registered the way claude.ai does it
   // (client_secret_post). The secret must never expire (the SDK's 30-day
@@ -3852,6 +3949,22 @@ async function main(): Promise<void> {
       leftover = await wdb.event.count({ where: { userId: testUserId } });
     }
     ok("delete_all_data leaves no events of the user", !!testUserId && leftover === 0, `found ${leftover}`);
+
+    // Last, because it spends the hour's traces: a flood of refusals is
+    // answered, but does not become as many rows
+    const { REFUSALS_TRACED_PER_HOUR } = await import("../src/oauth/limits");
+    const flooder = `e2e-flood-${b64url(randomBytes(8))}`;
+    createdClients.push(flooder);
+    const flood = await Promise.all(
+      Array.from({ length: REFUSALS_TRACED_PER_HOUR + 20 }, () => tokenPost({ grant_type: "refresh_token", refresh_token: "none", client_id: flooder }))
+    );
+    await Bun.sleep(500); // logEvent is fire-and-forget
+    const traces = await wdb.event.count({ where: { type: "oauth_error", meta: { path: ["client_id"], equals: flooder } } });
+    ok(
+      "a flood of refusals leaves a bounded trace",
+      flood.every((r) => r.status === 400) && traces <= REFUSALS_TRACED_PER_HOUR,
+      `${traces} rows for ${flood.length} refusals`
+    );
   }
 
   console.log(`\ne2e PASSED: ${passed} checks green.`);
