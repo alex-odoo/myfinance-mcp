@@ -13,6 +13,7 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
+  CustomOAuthError,
   InvalidClientMetadataError,
   InvalidGrantError,
   InvalidRequestError,
@@ -20,11 +21,12 @@ import {
   InvalidTargetError,
   InvalidTokenError,
   OAuthError,
+  TooManyRequestsError,
   UnsupportedResponseTypeError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { OAuthStore, secretKey, type IssuedTokens } from "./store";
 import { isCimdClientId, keepCimdClient } from "./cimd";
-import { MAX_CLIENT_NAME, MAX_FIELD_LENGTH, MAX_LIST_ENTRIES } from "./limits";
+import { MAX_CLIENT_BYTES, MAX_CLIENT_NAME, MAX_FIELD_LENGTH, MAX_LIST_ENTRIES, REGISTRATIONS_PER_DAY } from "./limits";
 import { codePage, destinationLabel, loginPage, type LoginClient, type Notice } from "./login";
 import { GOOGLE_CALLBACK_PATH, googleConsentUrl, googleIdentityFromCode } from "./google";
 import { pruneMap, readCookie, sha256 } from "../httpUtil";
@@ -50,6 +52,7 @@ const REFRESH_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
 const GRANT_MAX_LIFETIME_MS = 365 * 24 * 60 * 60 * 1000;
 const AUTH_REQUEST_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 10 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
@@ -260,7 +263,32 @@ export function authorizeRequestProblem(q: Record<string, unknown>): OAuthError 
 
 type RegisteredClient = Omit<OAuthClientInformationFull, "client_id" | "client_id_issued_at">;
 
-/** Caps what one anonymous registration can store; key material is never kept. */
+/** Hosts of the user's own device, for a registration. No client has ever sent an IPv6 one. */
+const DEVICE_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"]);
+
+/**
+ * Where a registered client may have its codes sent: an https address, or
+ * plain http to an app on the user's own device. Anyone can register, so no
+ * other host over http, no file: address and no scheme of an app's own.
+ */
+function registrableRedirect(uri: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (url.hash) return false; // RFC 6749 3.1.2
+  return url.protocol === "https:" || (url.protocol === "http:" && DEVICE_HOSTS.has(url.hostname));
+}
+
+/**
+ * What one anonymous registration may store: capped, without key material,
+ * and with only the redirect addresses it may use. An address outside the
+ * rule is left out and the answer lists the ones that were kept (RFC 7591
+ * 3.2.1): Cursor sends its cursor:// address together with an https and a
+ * localhost one, and signs in through those.
+ */
 function storableClientMetadata(client: RegisteredClient): RegisteredClient {
   const { jwks: _jwks, jwks_uri: _jwksUri, software_statement: _statement, contacts: _contacts, ...kept } = client;
   if ((kept.client_name?.length ?? 0) > MAX_CLIENT_NAME) {
@@ -275,7 +303,17 @@ function storableClientMetadata(client: RegisteredClient): RegisteredClient {
       throw new InvalidClientMetadataError(`${key} is longer than ${MAX_FIELD_LENGTH} characters`);
     }
   }
-  return kept;
+  if (Buffer.byteLength(JSON.stringify(kept)) > MAX_CLIENT_BYTES) {
+    throw new InvalidClientMetadataError(`the client metadata is larger than ${MAX_CLIENT_BYTES} bytes`);
+  }
+  const redirects = kept.redirect_uris.filter(registrableRedirect);
+  if (!redirects.length) {
+    throw new CustomOAuthError(
+      "invalid_redirect_uri",
+      "redirect_uris needs an https address, or http://localhost or http://127.0.0.1"
+    );
+  }
+  return { ...kept, redirect_uris: redirects };
 }
 
 /**
@@ -290,7 +328,7 @@ export class FinanceOAuthProvider implements OAuthServerProvider {
   private readonly pending = new Map<string, PendingAuthRequest>();
   private readonly finished = new Map<string, FinishedAuthRequest>();
   private readonly loginAttempts = new Map<string, { count: number; resetAt: number }>();
-  /** Email code sends ("a:<address>", "i:<ip>") and wrong codes ("w:<address>"). */
+  /** Email code sends ("a:<address>", "i:<ip>"), wrong codes ("w:<address>") and registrations ("registrations"). */
   private readonly codeSends = new Map<string, { count: number; resetAt: number }>();
   /** Google OIDC state -> our pending auth request (CSRF binding). Kept after use so a reload of the callback is recognised. */
   private readonly googleStates = new Map<string, { requestId: string; expiresAt: number; used?: boolean }>();
@@ -303,8 +341,14 @@ export class FinanceOAuthProvider implements OAuthServerProvider {
     return {
       getClient: (clientId) => this.store.getClient(clientId),
       registerClient: async (client) => {
+        const kept = storableClientMetadata(client);
+        // Last, so only a registration that will be stored counts. The share
+        // of one address is the SDK's own limit (authOptions in index.ts).
+        if (!this.takeSend("registrations", REGISTRATIONS_PER_DAY, DAY_MS)) {
+          throw new TooManyRequestsError("Too many new clients registered today. Try again tomorrow.");
+        }
         const full: OAuthClientInformationFull = {
-          ...storableClientMetadata(client),
+          ...kept,
           client_id: newSecret(16),
           client_id_issued_at: Math.floor(Date.now() / 1000),
         };
@@ -325,9 +369,14 @@ export class FinanceOAuthProvider implements OAuthServerProvider {
       scope: params.scopes?.join(" "),
       resource: params.resource?.href,
     });
-    // Rows registered before the metadata caps can hold huge values; none of
-    // them reaches memory or the page. A 400 here, not a redirect to that URI.
-    if (params.redirectUri.length > MAX_FIELD_LENGTH) {
+    // Rows from before the metadata caps can hold huge values, and rows from
+    // before the redirect rule any address; none of them reaches memory or the
+    // page. A 400 here, not a redirect to that URI. A published client's
+    // addresses were judged with its document (cimd.ts).
+    if (
+      params.redirectUri.length > MAX_FIELD_LENGTH ||
+      !(isCimdClientId(client.client_id) || registrableRedirect(params.redirectUri))
+    ) {
       res
         .status(400)
         .type("html")

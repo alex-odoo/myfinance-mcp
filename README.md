@@ -166,7 +166,7 @@ bun run e2e            # end-to-end suite (spawns its own server; WRITES to the 
 bun run lint
 ```
 
-The e2e suite (359 checks) covers the full OAuth flow (discovery, dynamic registration, client ID metadata documents, PKCE, refresh rotation, revocation; public and confidential clients), every tool, statement-import dedup semantics, and GDPR deletion.
+The e2e suite (477 checks) covers the full OAuth flow (discovery, dynamic registration, client ID metadata documents, PKCE, refresh rotation, revocation; public and confidential clients), every tool, statement-import dedup semantics, and GDPR deletion.
 
 ## API Endpoints
 

@@ -5,10 +5,12 @@ import { metadataHandler } from "@modelcontextprotocol/sdk/server/auth/handlers/
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { config, assertConfig } from "./config";
-import { db, logEvent } from "./db";
+import { db } from "./db";
 import { OAuthStore } from "./oauth/store";
 import { FinanceOAuthProvider, ISSUER, OFFLINE_ACCESS, SUPPORTED_SCOPES, authorizeRequestProblem, withIssuer } from "./oauth/provider";
 import { cimdHost, isCimdClientId } from "./oauth/cimd";
+import { REGISTRATIONS_PER_ADDRESS_PER_DAY } from "./oauth/limits";
+import { traceRefusal } from "./oauth/trace";
 import { escapeHtml, loginPage, maskEmail } from "./oauth/login";
 import { bootstrapUser, markSettledCurrencies } from "./users";
 import { ensureReviewAccount } from "./review";
@@ -158,14 +160,13 @@ app.use(
         const why = typeof error.error_description === "string" ? error.error_description.slice(0, 200) : "";
         // On our side too: a document every user of a client is refused for
         // must not be a silent page (the 2026-09 outage was one).
-        logEvent("oauth_error", undefined, {
+        traceRefusal({
           endpoint: "/authorize",
           status: res.statusCode,
           error: error.error,
           desc: why.slice(0, 160),
           client_id: clientParam.slice(0, 64),
         });
-        console.error(`[oauth] /authorize ${res.statusCode} ${String(error.error)}: ${why} (client ${clientParam.slice(0, 64)})`);
         return res
           .set("Cache-Control", "no-store")
           .type("html")
@@ -213,15 +214,13 @@ app.use(
     // (scanners) are not recorded.
     const clientId = typeof params?.client_id === "string" ? params.client_id.slice(0, 64) : "";
     if (clientId) {
-      const meta = {
+      traceRefusal({
         endpoint: "/authorize",
         status: 400,
         error: problem.errorCode,
         desc: problem.message.slice(0, 160),
         client_id: clientId,
-      };
-      logEvent("oauth_error", undefined, meta);
-      console.error(`[oauth] /authorize 400 ${meta.error}: ${meta.desc} (client ${clientId})`);
+      });
     }
     res
       .status(400)
@@ -238,10 +237,8 @@ app.use(
 );
 
 // The SDK answers OAuth endpoint failures itself (no next(err)), so without
-// this a refused client leaves no trace: in Sept 2026 every claude.ai
-// connector got invalid_client for days and nothing on our side showed it.
-// invalid_grant is routine churn (rotated or expired refresh tokens) and goes
-// to telemetry only. Error codes and client ids only, never secrets or tokens.
+// this a refused client leaves no trace (src/oauth/trace.ts says what that
+// once cost).
 app.use(["/token", "/revoke", "/register"], (req, res, next) => {
   const endpoint = req.baseUrl; // mount path; req.path is "/" here
   const json = res.json.bind(res);
@@ -250,17 +247,16 @@ app.use(["/token", "/revoke", "/register"], (req, res, next) => {
       const { error, error_description: desc } = (body ?? {}) as { error?: unknown; error_description?: unknown };
       // Parsed by the SDK's own urlencoded parser by the time it responds.
       const clientId = (req.body as { client_id?: unknown } | undefined)?.client_id;
-      const meta = {
+      // The SDK has 400 for every refused registration; the day's total being
+      // spent (provider.ts) is a 429, like the limit of one address.
+      if (error === "too_many_requests" && res.statusCode === 400) res.status(429).set("Retry-After", "3600");
+      traceRefusal({
         endpoint,
         status: res.statusCode,
         error: typeof error === "string" ? error : "unknown",
         desc: typeof desc === "string" ? desc.slice(0, 160) : null,
         client_id: typeof clientId === "string" ? clientId.slice(0, 64) : null,
-      };
-      logEvent("oauth_error", undefined, meta);
-      if (meta.error !== "invalid_grant") {
-        console.error(`[oauth] ${meta.endpoint} ${meta.status} ${meta.error}: ${meta.desc ?? ""} (client ${meta.client_id ?? "-"})`);
-      }
+      });
     }
     return json(body);
   };
@@ -278,12 +274,17 @@ const authOptions = {
   // registers once per connector and never re-registers, so day 31 its
   // refresh gets invalid_client and the connector dies (2026-09-24).
   // 0 = never expires (RFC 7591); older rows: see OAuthStore.getClient.
-  // Rate limits: the SDK counts per IP, and claude.ai / ChatGPT register
-  // and refresh from a few backend egress IPs, so its defaults (20
-  // registrations an hour, 50 token calls per 15 min) are effectively a
-  // global cap that one busy hour of new connectors would hit. nginx still
-  // limits every IP to 5 requests a second on these paths.
-  clientRegistrationOptions: { clientSecretExpirySeconds: 0, rateLimit: { windowMs: 60 * 60 * 1000, max: 300 } },
+  // Rate limits: the SDK counts per IP, and claude.ai / ChatGPT refresh from
+  // a few backend egress IPs, so its default of 50 token calls per 15 min is
+  // effectively a global cap that one busy hour would hit. A registration is
+  // a row anyone can add, so an IP has a day's share of them, all IPs
+  // together have the day's total (provider.ts), and a client with a
+  // published document needs none. nginx still limits every IP to 5 requests
+  // a second on these paths.
+  clientRegistrationOptions: {
+    clientSecretExpirySeconds: 0,
+    rateLimit: { windowMs: 24 * 60 * 60 * 1000, max: REGISTRATIONS_PER_ADDRESS_PER_DAY },
+  },
   tokenOptions: { rateLimit: { windowMs: 15 * 60 * 1000, max: 1000 } },
   revocationOptions: { rateLimit: { windowMs: 15 * 60 * 1000, max: 1000 } },
 };
